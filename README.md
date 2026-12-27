@@ -42,9 +42,23 @@ An update to the site shows up the second time you open the app.
 - **Save as `.md`** — with the time you started, optional location, and optional tags in YAML frontmatter. Or copy the text to the clipboard
 - **Text size** — `A−` / `A+`, from 30% to 300%, remembered between visits
 - **Folder** — keep every entry as a Markdown file in a folder you choose, such as one in your Obsidian vault (Mac app, Chrome and Edge on desktop). Files you've edited elsewhere are never overwritten; a new copy is written next to them
+- **Private entries** — encrypt single entries with a password, or Touch ID in the Mac app ([details](#private-entries))
 - **Guides** — a morning check-in, an evening reflection, or your own questions, one at a time
 - **Pace** — 15, 25 or 40 words a minute. Six words are free, then each word waits its turn and new letters are ignored until it goes through
 - **Daily total and streak** — at the top of entries
+
+## Private entries
+
+Under **options**, switch **private** on. The entry is encrypted in the app and in your folder, where it becomes a `.streamtype` file. New entries stay private until you switch it off. Private entries lock when you close the app, after five idle minutes, or with **lock now**.
+
+- **There is no password reset.** Forget it and the entries are gone.
+- **Use a longer password if files leave your computer**, for example through iCloud. Someone who has a file can keep guessing, and a short PIN won't last long.
+- **Switch private on before you write.** Marking an existing entry removes its readable file from your folder, but backups, sync history and copies you made may still have it.
+- **Still visible:** when an entry was written and roughly how long it is.
+- **Touch ID** keeps a copy of the key in your Mac's login keychain, so it is as safe as your Mac login. The password always works too.
+- **On another device,** use **entries → open private file** and the password.
+
+Encryption is AES-256-GCM with a random key, wrapped by a key derived from your password (PBKDF2-SHA-256, 600,000 rounds).
 
 ## Keyboard shortcuts
 

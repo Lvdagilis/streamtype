@@ -2,6 +2,8 @@
 // No server and no network. Entries are written as Markdown files to a folder.
 #import <Cocoa/Cocoa.h>
 #import <WebKit/WebKit.h>
+#import <LocalAuthentication/LocalAuthentication.h>
+#import <Security/Security.h>
 
 static NSString *const kFolder = @"folder";
 static NSString *const kOnTop  = @"keepOnTop";
@@ -112,6 +114,17 @@ static NSString *const kOnTop  = @"keepOnTop";
     }];
 }
 
+// <input type="file"> in the page
+- (void)webView:(WKWebView *)web runOpenPanelWithParameters:(WKOpenPanelParameters *)parameters
+                                           initiatedByFrame:(WKFrameInfo *)frame
+                                          completionHandler:(void (^)(NSArray<NSURL *> *))done {
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.directoryURL = [self folder];
+    [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response) {
+        done(response == NSModalResponseOK ? panel.URLs : nil);
+    }];
+}
+
 #pragma mark Files
 
 - (NSURL *)folder {
@@ -151,6 +164,20 @@ static NSString *const kOnTop  = @"keepOnTop";
                              error:&error];
         reply(ok ? @YES : nil, ok ? nil : error.localizedDescription);
 
+    } else if ([op isEqualToString:@"remove"] && name) {
+        BOOL ok = [files removeItemAtURL:[folder URLByAppendingPathComponent:name] error:&error];
+        reply(ok ? @YES : nil, ok ? nil : error.localizedDescription);
+
+    } else if ([op isEqualToString:@"hasTouch"]) {
+        reply(@([[[LAContext alloc] init] canEvaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics error:nil]), nil);
+
+    } else if ([op isEqualToString:@"keepKey"] && body[@"name"] && text) {
+        OSStatus status = [self keepKey:text account:body[@"name"]];
+        reply(status == errSecSuccess ? @YES : nil, status == errSecSuccess ? nil : @"keychain refused");
+
+    } else if ([op isEqualToString:@"touchKey"] && body[@"name"]) {
+        [self touchKeyForAccount:body[@"name"] reply:reply];
+
     } else if ([op isEqualToString:@"choose"]) {
         NSOpenPanel *panel = [NSOpenPanel openPanel];
         panel.canChooseFiles = NO;
@@ -186,6 +213,46 @@ static NSString *const kOnTop  = @"keepOnTop";
     } else {
         reply(nil, @"unknown request");
     }
+}
+
+#pragma mark Touch ID
+
+// The key to private entries sits in the login keychain, readable by this app.
+// Touch ID is checked here before it is handed to the page.
+- (NSMutableDictionary *)keychainItem:(NSString *)account {
+    return [@{ (__bridge id)kSecClass:       (__bridge id)kSecClassGenericPassword,
+               (__bridge id)kSecAttrService: @"com.lvdagilis.streamtype",
+               (__bridge id)kSecAttrAccount: account } mutableCopy];
+}
+
+- (OSStatus)keepKey:(NSString *)key account:(NSString *)account {
+    NSMutableDictionary *item = [self keychainItem:account];
+    SecItemDelete((__bridge CFDictionaryRef)item);
+    item[(__bridge id)kSecValueData] = [key dataUsingEncoding:NSUTF8StringEncoding];
+    return SecItemAdd((__bridge CFDictionaryRef)item, NULL);
+}
+
+- (void)touchKeyForAccount:(NSString *)account reply:(void (^)(id, NSString *))reply {
+    LAContext *context = [[LAContext alloc] init];
+    context.localizedFallbackTitle = @"Use password";
+    // The reply block runs on a private queue. Reading there is fine, as the
+    // keychain may show its own prompt; answering the page must be on main.
+    [context evaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics
+            localizedReason:@"open your private entries"
+                      reply:^(BOOL success, NSError *error) {
+        NSString *key = nil;
+        if (success) {
+            NSMutableDictionary *query = [self keychainItem:account];
+            query[(__bridge id)kSecReturnData] = @YES;
+            CFTypeRef found = NULL;
+            if (SecItemCopyMatching((__bridge CFDictionaryRef)query, &found) == errSecSuccess) {
+                key = [[NSString alloc] initWithData:(__bridge_transfer NSData *)found encoding:NSUTF8StringEncoding];
+            }
+        }
+        NSString *problem = key ? nil : success ? @"key missing" : @"not unlocked";
+        dispatch_async(dispatch_get_main_queue(), ^{ reply(key, problem); });
+        [context invalidate]; // also keeps the context alive until here
+    }];
 }
 
 #pragma mark Menu

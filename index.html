@@ -384,7 +384,7 @@
       font-size: 0.7rem;
       color: #555;
     }
-    #tags-input {
+    #tags-input, .password {
       background: #0f0f0f;
       border: 1px solid #2e2e2e;
       color: #ddd;
@@ -395,7 +395,9 @@
       outline: none;
       transition: border-color 0.15s;
     }
-    #tags-input:focus { border-color: #5a5a5a; }
+    #vault-error { color: #e0a070; }
+    #vault-hint { line-height: 1.5; }
+    #tags-input:focus, .password:focus { border-color: #5a5a5a; }
     .modal-actions {
       display: flex;
       gap: 0.5rem;
@@ -465,6 +467,12 @@
       <button class="btn mode-btn" data-mode="sentence">sentence</button>
       <button class="btn" id="blur-toggle">blur</button>
     </div>
+    <div class="goal-row" id="private-row" hidden>
+      <span class="goal-label">private</span>
+      <button class="btn" id="private-btn" title="Encrypt this entry">off</button>
+      <button class="btn" id="private-lock" hidden>lock now</button>
+      <button class="btn" id="private-change" hidden>password</button>
+    </div>
     <div class="goal-row" id="folder-row" hidden>
       <span class="goal-label">folder</span>
       <button class="btn" id="folder-btn">choose</button>
@@ -513,10 +521,28 @@
       <div id="entries-list"></div>
       <div class="modal-hint" id="entries-hint"></div>
       <div class="modal-actions">
+        <input type="file" id="private-file" hidden>
+        <button class="btn" id="private-import">open private file</button>
         <button class="btn" id="entries-export">download all</button>
         <button class="btn" id="entries-close">close</button>
       </div>
     </div>
+  </div>
+
+  <!-- Password for private entries -->
+  <div id="vault-modal" class="overlay" role="dialog" aria-label="Password">
+    <form class="modal" id="vault-form">
+      <div class="modal-label" id="vault-title"></div>
+      <input id="vault-pass" class="password" type="password" placeholder="password" aria-label="Password" autocomplete="off">
+      <input id="vault-repeat" class="password" type="password" placeholder="same again" aria-label="Repeat password" autocomplete="off" hidden>
+      <label class="check" id="vault-touch-row" hidden><input type="checkbox" id="vault-touch"> unlock with Touch ID on this Mac</label>
+      <div class="check" id="vault-error" role="alert"></div>
+      <div class="check" id="vault-hint"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn" id="vault-cancel">cancel</button>
+        <button type="submit" class="btn primary" id="vault-ok">ok</button>
+      </div>
+    </form>
   </div>
 
   <!-- Your own guide -->
@@ -785,6 +811,7 @@
 
     function updateModeIndicator() {
       const parts = [];
+      if (entry && entry.private) parts.push('private');
       if (linePrefix)  parts.push(linePrefix.trim());
       if (boldMode)    parts.push('bold');
       if (italicMode)  parts.push('italic');
@@ -957,10 +984,10 @@
 
     // ── Save (write the file) ──────────────────────────────────────────────────
     const pad = n => String(n).padStart(2, '0');
-    function fileName(ts) {
+    function fileName(ts, ext = '.md') {
       const d = new Date(ts);
       return `stream-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` +
-             `-${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}.md`;
+             `-${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}${ext}`;
     }
     function download(name, content) {
       const a    = document.createElement('a');
@@ -984,7 +1011,9 @@
       storeNow(true);
       const id       = entry.id;
       const saved    = { ...entry, text: documentText() }; // you may keep typing meanwhile
-      const filename = fileName(saved.created);
+      const ext      = saved.private ? PRIVATE_EXT : '.md';
+      const filename = fileName(saved.created, ext);
+      if (saved.private) await sealed();
       const toFolder = folder && folder.ready && !storeFailed;
 
       // The picker needs a fresh click/keypress, so it goes before geolocation
@@ -994,7 +1023,8 @@
           handle = await window.showSaveFilePicker({
             id: 'streamtype', // the browser reopens the last folder used
             suggestedName: filename,
-            types: [{ description: 'Markdown', accept: { 'text/markdown': ['.md'] } }],
+            types: [saved.private ? { description: 'Private entry', accept: { 'application/json': [ext] } }
+                                 : { description: 'Markdown', accept: { 'text/markdown': [ext] } }],
           });
         } catch (e) {
           if (e.name === 'AbortError') return;
@@ -1007,7 +1037,7 @@
             navigator.geolocation.getCurrentPosition(res, rej, { timeout: 5000 })
           );
           saved.location = `${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)}`;
-          if (entry.id === id) { entry.location = saved.location; storeNow(true); }
+          if (entry.id === id) { entry.location = saved.location; storeNow(true); await sealed(); }
         } catch (_) { /* declined or unavailable */ }
       }
 
@@ -1015,7 +1045,8 @@
         await syncFolder();
         if (folder.ready) { notify(`saved to ${folder.name}`); return; }
       }
-      const content = asMarkdown(saved);
+      if (saved.private && !vaultKey) { notify('locked before it was saved. Try again.', true); return; }
+      const content = saved.private ? privateFile([await seal(saved)]) : asMarkdown(saved);
       if (handle) {
         try {
           const w = await handle.createWritable();
@@ -1062,6 +1093,8 @@
       if (!isError) noticeHandle = setTimeout(() => { noticeEl.textContent = ''; }, 3000);
     }
 
+    noticeEl.addEventListener('click', () => notify(''));
+
     // ── Entries: every session is autosaved in this browser ────────────────────
     const ENTRY_PREFIX = 'streamtype.entry.';
     const RESUME_MS    = 8 * 60 * 60 * 1000; // reopen the last entry within 8 hours
@@ -1072,12 +1105,15 @@
       const now = Date.now();
       return { id: `${now}-${Math.random().toString(36).slice(2, 8)}`, created: now, updated: now, text: '' };
     }
-    function readEntries() {
+    function rawEntries() { // as stored; private ones are encrypted
       return Object.keys(localStorage)
         .filter(k => k.startsWith(ENTRY_PREFIX))
         .map(k => { try { return JSON.parse(localStorage.getItem(k)); } catch (_) { return null; } })
         .filter(Boolean)
         .sort((a, b) => b.updated - a.updated);
+    }
+    function readEntries() { // private ones have `locked` and no text unless unlocked
+      return rawEntries().map(e => !e.private ? e : opened.get(e.id) || { ...e, text: '', locked: true });
     }
 
     let storeFailed = false;
@@ -1087,8 +1123,15 @@
       clearTimeout(storeHandle);
       storeHandle = null;
       const text = documentText();
-      if (text === entry.text && !force) return true;
+      if (text === entry.text && !force && !unsealed.has(entry.id)) return true;
       const next = { ...entry, text, updated: Date.now() };
+      if (entry.private) {
+        entry = next;
+        if (countWords(text, entry.guide)) { storePrivate(next); return !storeFailed; }
+        forgetOpened(entry.id);
+        localStorage.removeItem(ENTRY_PREFIX + entry.id);
+        return true;
+      }
       try {
         if (countWords(text, entry.guide)) localStorage.setItem(ENTRY_PREFIX + entry.id, JSON.stringify(next));
         else                               localStorage.removeItem(ENTRY_PREFIX + entry.id);
@@ -1104,7 +1147,7 @@
       }
     }
     function scheduleStore() {
-      if (storeHandle === null) storeHandle = setTimeout(() => storeNow(), 300);
+      if (storeHandle === null) storeHandle = setTimeout(() => storeNow(), entry.private ? 0 : 300);
     }
     window.addEventListener('pagehide', () => storeNow());
     document.addEventListener('visibilitychange', () => { if (document.hidden) storeNow(); });
@@ -1140,24 +1183,45 @@
       renderSentenceContext();
       updateBlurBg();
       hintEl.classList.toggle('hidden', !!fullText);
+      renderPrivate();
     }
 
-    // Another window may have added to it since the list was read
-    function latest(e) { return JSON.parse(localStorage.getItem(ENTRY_PREFIX + e.id)) || e; }
+    // Another window may have added to it since the list was read.
+    // Resolves null if it is gone or can't be decrypted.
+    async function latest(e) {
+      const raw = JSON.parse(localStorage.getItem(ENTRY_PREFIX + e.id) || 'null');
+      if (!raw || !raw.private) return raw;
+      const have = opened.get(raw.id);
+      if (have && have.updated >= raw.updated) return have;
+      const key = vaultKey;
+      if (!key) return null;
+      const plain = await unseal(raw, key).catch(() => null);
+      if (vaultKey !== key) return null; // locked meanwhile
+      if (plain) opened.set(raw.id, plain);
+      return plain;
+    }
 
-    async function openEntry(e) {
+    async function openEntry(e) { // resolves whether it is open now
       if (e.id !== entry.id) {
-        if (!storeNow()) { closeEntries(); return; } // don't drop text that isn't stored
-        if (!await lockEntry(e.id)) { notify('open in another window'); return; }
-        storeNow();
-        showEntry(latest(e));
+        if (e.private && !await ensureUnlocked()) return false;
+        if (!await settled()) { closeEntries(); return false; } // don't drop text that isn't stored
+        const previous = entry.id;
+        if (!await lockEntry(e.id)) { notify('open in another window'); return false; }
+        const found = await latest(e);
+        if (!found) { lockEntry(previous); notify('could not open that entry', true); return false; }
+        if (!await settled()) { lockEntry(previous); closeEntries(); return false; }
+        if (found.private && !vaultKey) return false; // locked meanwhile
+        showEntry(found);
       }
       closeEntries();
+      return true;
     }
 
-    function newEntry() {
-      if (!storeNow()) return false; // don't drop text that isn't stored
-      showEntry(freshEntry());
+    async function newEntry() {
+      if (entry.private ? !await settled() : !storeNow()) return false; // don't drop text that isn't stored
+      const next = freshEntry();
+      if (entry.private) next.private = true; // stay private until switched off
+      showEntry(next);
       lockEntry(entry.id);
       clearInterval(timerHandle);
       timerHandle  = null;
@@ -1182,10 +1246,11 @@
       const day   = new Date();
       const today = days.get(dayKey(day)) || 0;
       let streak  = 0;
-      if (!today) day.setDate(day.getDate() - 1); // today isn't over yet
+      if (!days.has(dayKey(day))) day.setDate(day.getDate() - 1); // today isn't over yet
       while (days.has(dayKey(day))) { streak++; day.setDate(day.getDate() - 1); }
       document.getElementById('stats').textContent =
-        `${today.toLocaleString()} today · ${streak} day streak · ${total.toLocaleString()} words in all`;
+        `${today.toLocaleString()} today · ${streak} day streak · ${total.toLocaleString()} words in all` +
+        (all.some(e => e.locked) ? ' (locked entries not counted)' : '');
     }
 
     function renderEntries() {
@@ -1204,12 +1269,13 @@
         open.className = 'entry-open';
         const text = document.createElement('span');
         text.className   = 'entry-text';
-        text.textContent = e.text.replace(/[#*]/g, '').trim().slice(0, 120);
+        text.textContent = e.locked ? 'Private entry' : e.text.replace(/[#*]/g, '').trim().slice(0, 120);
         const meta = document.createElement('span');
         meta.className   = 'entry-meta';
         const count = countWords(e.text, e.guide);
         meta.textContent = new Date(e.created).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) +
-                           ` · ${count} ${count === 1 ? 'word' : 'words'}` + (e.id === entry.id ? ' · open now' : '');
+                           (e.locked ? ' · locked' : ` · ${count} ${count === 1 ? 'word' : 'words'}`) +
+                           (e.private && !e.locked ? ' · private' : '') + (e.id === entry.id ? ' · open now' : '');
         open.append(text, meta);
         open.addEventListener('click', () => openEntry(e));
         row.append(open);
@@ -1224,8 +1290,10 @@
             // Another window would write its entry straight back
             const held = navigator.locks ? (await navigator.locks.query().catch(() => ({ held: [] }))).held : [];
             if (held.some(l => l.name === ENTRY_PREFIX + e.id)) { notify('open in another window'); return; }
+            forgetOpened(e.id);
             localStorage.removeItem(ENTRY_PREFIX + e.id);
             localStorage.removeItem(FILED_PREFIX + e.id);
+            localStorage.removeItem(COPIES_PREFIX + e.id);
             renderEntries();
           });
           row.append(del);
@@ -1233,9 +1301,14 @@
         entriesList.append(row);
       }
     }
-    function openEntries() {
+    async function openEntries() {
       document.body.classList.remove('options-open');
       storeNow();
+      if (vaultKey) {
+        await loadPrivate();
+        if (!vaultKey) return; // locked meanwhile
+      }
+      document.getElementById('private-import').hidden = !canEncrypt;
       renderEntries();
       entriesModal.classList.add('visible');
       inputEl.blur();
@@ -1248,11 +1321,16 @@
     document.getElementById('entries-btn').addEventListener('click', openEntries);
     document.getElementById('entries-close').addEventListener('click', closeEntries);
     document.getElementById('new-btn').addEventListener('click', newEntry);
-    document.getElementById('entries-export').addEventListener('click', () => {
-      const all = readEntries();
-      if (!all.length) return;
-      saveCopy(`streamtype-all-${fileName(Date.now()).slice(7)}`, all.map(e =>
-        `<!-- ${new Date(e.created).toISOString()} -->\n\n${e.text.trim()}\n`).join('\n---\n\n'));
+    document.getElementById('entries-export').addEventListener('click', async () => {
+      const all   = rawEntries();
+      const plain = all.filter(e => !e.private);
+      const locked = all.filter(e => e.private);
+      const name  = `streamtype-all-${fileName(Date.now(), '').slice(7)}`;
+      if (plain.length) {
+        await saveCopy(name + '.md', plain.map(e =>
+          `<!-- ${new Date(e.created).toISOString()} -->\n\n${e.text.trim()}\n`).join('\n---\n\n'));
+      }
+      if (locked.length) await saveCopy(`${name}-private${PRIVATE_EXT}`, privateFile(locked)); // stays encrypted
     });
 
     // ── Guides: answer one question at a time ──────────────────────────────────
@@ -1274,8 +1352,8 @@
     // Where the current answer starts; backspace stops here
     function guideFloor() { return entry && entry.guide ? entry.guide.floor : 0; }
 
-    function startGuide(questions) {
-      if (wordCount() > 0 && !newEntry()) return; // the current one is safe in entries
+    async function startGuide(questions) {
+      if (wordCount() > 0 && !await newEntry()) return; // the current one is safe in entries
       fullText = '';
       entry.guide = { questions, index: 0, floor: 0 };
       askQuestion();
@@ -1387,7 +1465,8 @@
     // ── Folder: keep every entry as a Markdown file on disk ────────────────────
     // Two ways in: the Mac app's bridge, or the browser's folder picker (Chrome, Edge).
     // `folder` is { name, ready, read(name), write(name, text) }.
-    const FILED_PREFIX = 'streamtype.filed.'; // per entry: { updated, name, hash }
+    const FILED_PREFIX = 'streamtype.filed.'; // per entry: { updated, folder, name, hash }
+    const COPIES_PREFIX = 'streamtype.copies.'; // per entry: readable files left in earlier folders
     const folderBtn    = document.getElementById('folder-btn');
     const folderOff    = document.getElementById('folder-off');
     const folderReveal = document.getElementById('folder-reveal');
@@ -1402,24 +1481,41 @@
       return h;
     }
 
+    function noteCopy(id, record) {
+      const key    = COPIES_PREFIX + id;
+      const copies = JSON.parse(localStorage.getItem(key) || '[]');
+      copies.push(`${record.folder}/${record.name}`);
+      localStorage.setItem(key, JSON.stringify([...new Set(copies)]));
+    }
+
     async function fileEntry(e, folder) {
       const key    = FILED_PREFIX + e.id;
       const record = JSON.parse(localStorage.getItem(key) || 'null');
       if (record && record.updated === e.updated) return;
-      const text = asMarkdown(e);
-      let name   = record ? record.name : fileName(e.created);
+      const ext  = e.private ? PRIVATE_EXT : '.md';
+      const text = e.private ? privateFile([e]) : asMarkdown(e);
+      const switched = record && !record.name.endsWith(ext); // made private, or readable again
+      let name   = record && !switched ? record.name : fileName(e.created, ext);
       // Never overwrite a file that isn't exactly what we last wrote
       for (let n = 2; ; n++) {
         const existing = await folder.read(name);
         if (existing === null || existing === text) break;
         if (record && name === record.name && hash(existing) === record.hash) break;
-        name = fileName(e.created).replace('.md', `-${n}.md`);
+        name = fileName(e.created, `-${n}${ext}`);
       }
       await folder.write(name, text);
-      localStorage.setItem(key, JSON.stringify({ updated: e.updated, name, hash: hash(text) }));
+      if (switched) { // the old version must not stay behind
+        const old = await folder.read(record.name);
+        if (old !== null && hash(old) === record.hash) await folder.remove(record.name);
+        else if (old !== null && e.private) {
+          noteCopy(e.id, record);
+          notify(`${record.name} was changed elsewhere, so that readable copy is still in ${folder.name}`, true);
+        }
+      }
+      localStorage.setItem(key, JSON.stringify({ updated: e.updated, folder: folder.name, name, hash: hash(text) }));
     }
     async function syncPass() {
-      const pass = async () => { for (const e of readEntries()) await fileEntry(e, folder); };
+      const pass = async () => { for (const e of rawEntries()) await fileEntry(e, folder); };
       try {
         if (navigator.locks) await navigator.locks.request('streamtype.sync', pass);
         else await pass();
@@ -1446,13 +1542,18 @@
     }
     async function flushForQuit() { // called by the Mac app before it quits
       const stored = storeNow();
+      await sealed();
       await syncFolder();
-      if (stored || !folder) return;
-      // Browser storage is full: the folder is the only place left
-      const base = fileName(entry.created).replace('.md', '-recovered');
-      let name = base + '.md';
-      for (let n = 2; await folder.read(name) !== null; n++) name = `${base}-${n}.md`;
-      await folder.write(name, asMarkdown({ ...entry, text: documentText() }));
+      if (!folder) return;
+      // Storage is full: the folder is the only place left
+      const lost = [...unsealed].map(id => opened.get(id));
+      if (!stored && !entry.private) lost.push({ ...entry, text: documentText() });
+      for (const e of lost) {
+        const ext = e.private ? PRIVATE_EXT : '.md';
+        let name  = fileName(e.created, `-recovered${ext}`);
+        for (let n = 2; await folder.read(name) !== null; n++) name = fileName(e.created, `-recovered-${n}${ext}`);
+        await folder.write(name, e.private ? privateFile([await seal(e)]) : asMarkdown(e));
+      }
     }
 
     function renderFolder() {
@@ -1466,7 +1567,11 @@
       if (old) old.ready = false; // stops a running sync after its current pass
       if (syncing) await syncing;
       if (isNew) { // write everything afresh in the new place
-        Object.keys(localStorage).filter(k => k.startsWith(FILED_PREFIX)).forEach(k => localStorage.removeItem(k));
+        for (const k of Object.keys(localStorage).filter(k => k.startsWith(FILED_PREFIX))) {
+          const record = JSON.parse(localStorage.getItem(k));
+          if (record.name.endsWith('.md')) noteCopy(k.slice(FILED_PREFIX.length), record);
+          localStorage.removeItem(k);
+        }
       }
       folder = next;
       renderFolder();
@@ -1480,6 +1585,7 @@
         name, ready: true,
         read:  file => native({ op: 'read', path, name: file }),
         write: (file, text) => native({ op: 'write', path, name: file, text }),
+        remove: file => native({ op: 'remove', path, name: file }),
       };
     }
     function browserFolder(dir, ready) {
@@ -1494,6 +1600,7 @@
           await w.write(text);
           await w.close();
         },
+        remove: name => dir.removeEntry(name),
       };
     }
 
@@ -1517,6 +1624,7 @@
       document.getElementById('location-row').hidden = !!native;
       if (native) {
         locationEl.checked = false;
+        hasTouch = await native({ op: 'hasTouch' }).catch(() => false);
         await useFolder(nativeFolder(await native({ op: 'folder' })), false);
       } else if (window.showDirectoryPicker) {
         const dir = await handleStore('readonly', s => s.get('folder')).catch(() => null);
@@ -1554,6 +1662,389 @@
       renderFolder();
     });
     folderReveal.addEventListener('click', () => native({ op: 'reveal' }));
+
+    // ── Private entries ────────────────────────────────────────────────────────
+    // One random data key encrypts every private entry (AES-GCM). The password
+    // never leaves this page; it only unwraps the data key (PBKDF2). Stored:
+    //   streamtype.vault    { id, salt, iterations, iv, key }   key is wrapped
+    //   private entry       { id, created, updated, private, iv, data }
+    // Unlocked entries live in `opened`, in memory only, until locked again.
+    const LS_VAULT     = 'streamtype.vault';
+    const LS_TOUCH     = 'streamtype.touch';   // id of the vault Touch ID opens
+    const PRIVATE_EXT  = '.streamtype';
+    const ITERATIONS   = 600000;
+    const MIN_PASSWORD = 6;
+    const IDLE_MS      = 5 * 60 * 1000;
+    const canEncrypt   = !!(window.crypto && crypto.subtle);
+    let vaultKey   = null;         // CryptoKey while unlocked
+    const opened   = new Map();    // id -> readable private entry
+    const unsealed = new Set();    // ids whose latest text isn't stored yet
+    let sealing    = null;
+    let hasTouch   = false;
+    let lastActive = Date.now();
+
+    function toB64(bytes) {
+      let s = '';
+      for (const b of new Uint8Array(bytes)) s += String.fromCharCode(b);
+      return btoa(s);
+    }
+    function fromB64(text) { return Uint8Array.from(atob(text), c => c.charCodeAt(0)); }
+    function randomBytes(n) { return crypto.getRandomValues(new Uint8Array(n)); }
+    function readVault() { return JSON.parse(localStorage.getItem(LS_VAULT) || 'null'); }
+    function importKey(raw) { return crypto.subtle.importKey('raw', raw, 'AES-GCM', true, ['encrypt', 'decrypt']); }
+
+    async function passwordKey(password, salt, iterations) {
+      const base = await crypto.subtle.importKey(
+        'raw', new TextEncoder().encode(password.normalize('NFC')), 'PBKDF2', false, ['deriveKey']);
+      return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations },
+        base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    }
+    async function wrapKey(key, password, id) {
+      const salt = randomBytes(16), iv = randomBytes(12);
+      const wrapped = await crypto.subtle.encrypt({ name: 'AES-GCM', iv },
+        await passwordKey(password, salt, ITERATIONS), await crypto.subtle.exportKey('raw', key));
+      return { id, salt: toB64(salt), iterations: ITERATIONS, iv: toB64(iv), key: toB64(wrapped) };
+    }
+    // Resolves null for a wrong password
+    async function unwrapKey(vault, password) {
+      const key = await passwordKey(password, fromB64(vault.salt), vault.iterations);
+      try {
+        return await importKey(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(vault.iv) }, key, fromB64(vault.key)));
+      } catch (_) { return null; }
+    }
+
+    function sealTag(e) { return new TextEncoder().encode(`${e.id}|${e.created}`); } // ties data to its entry
+    async function seal(e) {
+      const { id, created, updated, text, tags, location, guide } = e;
+      const iv   = randomBytes(12);
+      const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: sealTag(e) },
+        vaultKey, new TextEncoder().encode(JSON.stringify({ text, tags, location, guide })));
+      return { id, created, updated, private: true, iv: toB64(iv), data: toB64(data) };
+    }
+    async function unseal(raw, key) {
+      const plain = await crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv: fromB64(raw.iv), additionalData: sealTag(raw) }, key, fromB64(raw.data));
+      return { ...JSON.parse(new TextDecoder().decode(plain)),
+               id: raw.id, created: raw.created, updated: raw.updated, private: true };
+    }
+    // Self-contained: the password alone opens it, on any device
+    function privateFile(raws) {
+      return JSON.stringify({ format: 'streamtype-private', version: 1, vault: readVault(), entries: raws }, null, 1) + '\n';
+    }
+
+    // Encryption is async, so writes are queued. Until one lands, the text
+    // stays in `opened`, and locking waits for it.
+    function storePrivate(e) {
+      opened.set(e.id, e);
+      unsealed.add(e.id);
+      if (!sealing) sealing = sealAll().finally(() => { sealing = null; });
+    }
+    async function sealAll() {
+      while (unsealed.size) {
+        const id = unsealed.values().next().value;
+        const e  = opened.get(id);
+        try {
+          const raw = await seal(e);
+          if (opened.get(id) !== e) continue; // changed, deleted or made readable meanwhile
+          localStorage.setItem(ENTRY_PREFIX + id, JSON.stringify(raw));
+          unsealed.delete(id);
+          if (storeFailed) notify('');
+          storeFailed = false;
+          scheduleSync();
+        } catch (_) {
+          storeFailed = true;
+          notify('autosave is failing. Copy this entry somewhere safe now.', true);
+          return; // tried again on the next change
+        }
+      }
+    }
+    function forgetOpened(id) { opened.delete(id); unsealed.delete(id); }
+    async function sealed() { while (sealing) await sealing; return !unsealed.size; }
+    // Stores the open entry, and anything typed while that was going on
+    async function settled() {
+      do {
+        const stored = storeNow();
+        if (!entry.private && !stored) return false;
+        if (!await sealed()) return false;
+      } while (entry.private && documentText() !== entry.text);
+      return true;
+    }
+
+    // ── Password dialog ────────────────────────────────────────────────────────
+    const vaultModal  = document.getElementById('vault-modal');
+    const vaultPass   = document.getElementById('vault-pass');
+    const vaultRepeat = document.getElementById('vault-repeat');
+    const vaultError  = document.getElementById('vault-error');
+    const vaultTouch  = document.getElementById('vault-touch');
+    const vaultOk     = document.getElementById('vault-ok');
+    let vaultDone = null;
+
+    // `check` turns the password into a result, or null if it is wrong
+    function askPassword({ title, hint = '', isNew = false, touch = false, check }) {
+      closeVaultDialog();
+      document.getElementById('vault-title').textContent = title;
+      document.getElementById('vault-hint').textContent  = hint;
+      document.getElementById('vault-touch-row').hidden  = !touch;
+      vaultRepeat.hidden = !isNew;
+      vaultTouch.checked = touch;
+      vaultPass.value = vaultRepeat.value = vaultError.textContent = '';
+      vaultModal.classList.add('visible');
+      document.body.classList.remove('options-open');
+      vaultPass.focus();
+      return new Promise(resolve => {
+        vaultDone = resolve;
+        document.getElementById('vault-form').onsubmit = async e => {
+          e.preventDefault();
+          if (vaultOk.disabled) return;
+          const password = vaultPass.value;
+          vaultError.textContent = '';
+          if (isNew && [...password].length < MIN_PASSWORD) { vaultError.textContent = `Use at least ${MIN_PASSWORD} characters.`; return; }
+          if (isNew && password !== vaultRepeat.value) { vaultError.textContent = 'The two passwords differ.'; return; }
+          vaultOk.disabled = true;
+          const result = await check(password).catch(() => null);
+          vaultOk.disabled = false;
+          if (vaultDone !== resolve) return; // cancelled meanwhile
+          if (result === null) { vaultError.textContent = 'Wrong password.'; vaultPass.select(); return; }
+          closeVaultDialog(result);
+        };
+      });
+    }
+    function closeVaultDialog(result = null) {
+      const done = vaultDone;
+      vaultDone = null;
+      if (!done) return;
+      vaultModal.classList.remove('visible');
+      vaultPass.value = vaultRepeat.value = '';
+      inputEl.focus();
+      done(result);
+    }
+    document.getElementById('vault-cancel').addEventListener('click', () => closeVaultDialog());
+
+    async function keepForTouch(id) {
+      try {
+        await native({ op: 'keepKey', name: id, text: toB64(await crypto.subtle.exportKey('raw', vaultKey)) });
+        localStorage.setItem(LS_TOUCH, id);
+      } catch (_) { notify('Touch ID could not be set up. Your password still works.', true); }
+    }
+
+    let unlocking = null;
+    function ensureUnlocked() { // resolves whether private entries can be used
+      if (vaultKey) return Promise.resolve(true);
+      if (!unlocking) unlocking = unlock().finally(() => { unlocking = null; });
+      return unlocking;
+    }
+    async function unlock() {
+      const vault = readVault();
+      if (!vault) {
+        const made = await askPassword({
+          title: 'choose a password', isNew: true, touch: hasTouch,
+          hint: 'It opens all your private entries. If you forget it, they are gone: nobody can recover them. ' +
+                'A longer password is much safer than a short PIN.',
+          check: async password => {
+            const key = await importKey(randomBytes(32));
+            return { key, vault: await wrapKey(key, password, toB64(randomBytes(9))) };
+          },
+        });
+        if (!made) return false;
+        if (readVault()) { // set in another window meanwhile; replacing it would orphan its entries
+          notify('a password was just set in another window. Use that one.');
+          return unlock();
+        }
+        try { localStorage.setItem(LS_VAULT, JSON.stringify(made.vault)); }
+        catch (_) { notify('no space left in this browser', true); return false; }
+        vaultKey = made.key;
+        if (vaultTouch.checked && hasTouch) await keepForTouch(made.vault.id);
+      } else {
+        let touchReady = hasTouch && localStorage.getItem(LS_TOUCH) === vault.id;
+        if (touchReady) {
+          try { vaultKey = await importKey(fromB64(await native({ op: 'touchKey', name: vault.id }))); }
+          catch (e) { // cancelled or unavailable: ask for the password
+            if (String(e && e.message || e).includes('key missing')) { // offer to set it up again
+              localStorage.removeItem(LS_TOUCH);
+              touchReady = false;
+            }
+          }
+        }
+        if (!vaultKey) {
+          const key = await askPassword({
+            title: 'unlock private entries', touch: hasTouch && !touchReady,
+            check: password => unwrapKey(vault, password),
+          });
+          if (!key) return false;
+          vaultKey = key;
+          if (vaultTouch.checked && hasTouch && !touchReady) await keepForTouch(vault.id);
+        }
+      }
+      lastActive = Date.now();
+      renderPrivate();
+      return true;
+    }
+
+    async function lockPrivate() {
+      if (!vaultKey) return;
+      storeNow();
+      if (entry.private ? !await settled() : !await sealed()) {
+        notify('not locked: the last changes could not be stored. Copy them first.', true);
+        return;
+      }
+      if (!vaultKey) return; // locked by another call meanwhile
+      const openId = entry.private ? entry.id : null;
+      vaultKey = null;
+      opened.clear();
+      if (entry.private) {
+        showEntry(freshEntry());
+        lockEntry(entry.id);
+      }
+      // Leave nothing readable in the page
+      hidePeek();
+      peekEl.replaceChildren();
+      entriesList.replaceChildren();
+      if (entriesModal.classList.contains('visible')) closeEntries();
+      if (saveModal.classList.contains('visible')) closeSaveDialog();
+      tagsInput.value = '';
+      clearTimeout(noticeHandle);
+      notify('locked');
+      renderPrivate();
+      syncFolder(); // works on the encrypted entries, so locking needn't wait for it
+      return openId;
+    }
+    async function lockWhenIdle() {
+      if (!vaultKey || Date.now() - lastActive < IDLE_MS) return;
+      const id = await lockPrivate();
+      // Ask straight away, so nobody types on in an entry that isn't private
+      if (id && !await openEntry({ id, private: true })) notify('this is a new entry, and it is not private');
+    }
+    setInterval(lockWhenIdle, 10000);
+    for (const type of ['keydown', 'input', 'pointerdown', 'pointermove']) {
+      document.addEventListener(type, () => {
+        // Back after a long sleep: lock first, before this counts as activity
+        if (vaultKey && Date.now() - lastActive >= IDLE_MS) { lockWhenIdle(); return; }
+        lastActive = Date.now();
+      }, true);
+    }
+
+    // Readable files of this entry that we know of and couldn't remove
+    function readableCopies(id) {
+      const copies = JSON.parse(localStorage.getItem(COPIES_PREFIX + id) || '[]');
+      const record = JSON.parse(localStorage.getItem(FILED_PREFIX + id) || 'null');
+      if (record && record.name.endsWith('.md')) copies.push(`${record.folder}/${record.name}`);
+      return copies;
+    }
+
+    async function setPrivate(on) {
+      if (on) {
+        if (!await ensureUnlocked()) return;
+        entry.private = true;
+      } else {
+        if (!confirm('Make this entry readable again? Anyone who can open this app or your folder will be able to read it.')) return;
+        delete entry.private;
+        forgetOpened(entry.id);
+      }
+      storeNow(true);
+      renderPrivate();
+      if (on && !await sealed()) { // still stored readable, so don't pretend otherwise
+        delete entry.private;
+        forgetOpened(entry.id);
+        renderPrivate();
+        notify('not enough space to encrypt. This entry is NOT private.', true);
+        return;
+      }
+      const id = entry.id;
+      await syncFolder();
+      if (!on) return;
+      const copies = readableCopies(id);
+      if (copies.length) notify(`private from now on, but delete these readable copies yourself: ${copies.join(', ')}`, true);
+      else notify('this entry is private');
+    }
+
+    async function changePassword() {
+      const vault = readVault();
+      const key = await askPassword({ title: 'current password', check: password => unwrapKey(vault, password) });
+      if (!key) return;
+      const next = await askPassword({
+        title: 'new password', isNew: true,
+        hint: 'Copies of private files you made elsewhere keep opening with the old password.',
+        check: password => wrapKey(key, password, vault.id),
+      });
+      if (!next) return;
+      try { localStorage.setItem(LS_VAULT, JSON.stringify(next)); }
+      catch (_) { notify('the password was not changed', true); return; }
+      // Files carry the wrapped key, so write them again
+      for (const e of rawEntries()) if (e.private) {
+        const filed = FILED_PREFIX + e.id;
+        const record = JSON.parse(localStorage.getItem(filed) || 'null');
+        if (record) localStorage.setItem(filed, JSON.stringify({ ...record, updated: 0 }));
+      }
+      await syncFolder();
+      notify('password changed');
+    }
+
+    function renderPrivate() {
+      document.getElementById('private-row').hidden = !canEncrypt;
+      const btn = document.getElementById('private-btn');
+      btn.textContent = entry.private ? 'on' : 'off';
+      btn.classList.toggle('selected', !!entry.private);
+      document.getElementById('private-lock').hidden   = !vaultKey;
+      document.getElementById('private-change').hidden = !readVault();
+      updateModeIndicator();
+    }
+    document.getElementById('private-btn').addEventListener('click', () => setPrivate(!entry.private));
+    document.getElementById('private-lock').addEventListener('click', lockPrivate);
+    document.getElementById('private-change').addEventListener('click', changePassword);
+
+    // Decrypt what the list needs, including changes from other windows
+    async function loadPrivate() {
+      const key = vaultKey;
+      for (const raw of rawEntries()) {
+        const have = opened.get(raw.id);
+        if (!raw.private || (have && have.updated >= raw.updated)) continue;
+        const plain = await unseal(raw, key).catch(() => null); // null: stays listed as locked
+        if (vaultKey !== key) return; // locked meanwhile
+        if (plain) opened.set(raw.id, plain);
+      }
+    }
+
+    // ── Bring a private file back, e.g. on a new device ────────────────────────
+    const privateInput = document.getElementById('private-file');
+    document.getElementById('private-import').addEventListener('click', () => privateInput.click());
+    privateInput.addEventListener('change', async () => {
+      const file = privateInput.files[0];
+      if (!file) return;
+      const text = await file.text();
+      privateInput.value = '';
+      let content = null;
+      try { content = JSON.parse(text); } catch (_) { /* not ours */ }
+      const vault = content && content.vault;
+      if (!vault || content.format !== 'streamtype-private' || !Array.isArray(content.entries) ||
+          !(vault.iterations > 0 && vault.iterations <= 1e7)) {
+        notify('that is not a private streamtype file', true);
+        return;
+      }
+      const key = await askPassword({ title: 'password for this file', check: password => unwrapKey(vault, password) });
+      if (!key) return;
+      if (!readVault()) {
+        localStorage.setItem(LS_VAULT, JSON.stringify(vault)); // same password from now on
+        vaultKey = key;
+        lastActive = Date.now();
+      } else if (!await ensureUnlocked()) return;
+      let count = 0;
+      for (const raw of content.entries) {
+        try {
+          const e = await unseal(raw, key);
+          if (localStorage.getItem(ENTRY_PREFIX + e.id)) {
+            const mine = rawEntries().find(r => r.id === e.id);
+            if (mine.updated === e.updated) continue; // already here
+            e.id = freshEntry().id; // a different version: keep both
+          }
+          storePrivate(e);
+          count++;
+        } catch (_) { notify('part of that file is damaged', true); }
+      }
+      if (!await sealed()) return;
+      renderPrivate();
+      await openEntries();
+      if (!noticeEl.classList.contains('error')) notify(count ? `${count} brought back` : 'already here');
+    });
 
     // ── Keyboard ──────────────────────────────────────────────────────────────
     // The textarea holds a sentinel plus the current word. If the sentinel is
@@ -1634,7 +2125,7 @@
     document.addEventListener('keydown', e => {
       if (e.isComposing) return;
       if (modalOpen()) {
-        if (e.key === 'Escape') { closeSaveDialog(); closeEntries(); closeGuideDialog(); }
+        if (e.key === 'Escape') { closeSaveDialog(); closeEntries(); closeGuideDialog(); closeVaultDialog(); }
         return;
       }
 
@@ -1709,9 +2200,13 @@
 
     (async () => {
       const last = readEntries()[0];
-      if (last && Date.now() - last.updated < RESUME_MS && await lockEntry(last.id)) {
+      if (last && last.private) {
+        lockEntry(entry.id);
+        if (Date.now() - last.updated < RESUME_MS) notify('your last entry is private. Open it from entries.');
+      } else if (last && Date.now() - last.updated < RESUME_MS && await lockEntry(last.id)) {
         if (documentText()) { lockEntry(entry.id); return; } // already typing: leave it be
-        const e = latest(last);
+        const e = await latest(last);
+        if (!e || documentText()) { lockEntry(entry.id); return; }
         showEntry(e);
         const count = countWords(e.text, e.guide);
         notify(`picked up where you left off · ${count} ${count === 1 ? 'word' : 'words'}`);

@@ -15,6 +15,7 @@ trap 'rm -rf "$work"' EXIT
 app="$work/streamtype.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 clang -fobjc-arc -O2 -mmacosx-version-min=11.0 -framework Cocoa -framework WebKit \
+  -framework LocalAuthentication -framework Security \
   main.m -o "$app/Contents/MacOS/streamtype"
 cp Info.plist "$app/Contents/"
 cp icon.icns ../index.html "$app/Contents/Resources/"
