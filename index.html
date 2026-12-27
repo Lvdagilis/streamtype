@@ -33,13 +33,12 @@
       padding: 0 2rem;
       transition: opacity 0.12s ease, font-size 0.2s ease;
       user-select: none;
-      font-size: clamp(2rem, 8vw, 5rem); /* default = medium */
+      font-size: calc(clamp(2rem, 8vw, 5rem) * var(--scale, 1));
+      line-height: 1.2;
+      max-width: 100vw;
+      overflow-wrap: anywhere;
     }
     #word.fade { opacity: 0; }
-
-    body.size-s #word { font-size: clamp(1rem,   3vw,   1.8rem); }
-    body.size-m #word { font-size: clamp(2rem,   8vw,   5rem);   }
-    body.size-l #word { font-size: clamp(3rem,  12vw,   7.5rem); }
 
     /* ── Sentence context (dim, above the word) ───────────────── */
     #sentence-context {
@@ -47,6 +46,7 @@
       text-align: center;
       color: #555;
       font-family: inherit;
+      font-size: max(0.72rem, calc(clamp(0.85rem, 1.8vw, 1.05rem) * var(--text-scale, 1)));
       font-style: italic;
       line-height: 1.6;
       margin-bottom: 1.2rem;
@@ -57,10 +57,6 @@
     }
     body.sentence-mode #sentence-context { display: block; }
     #sentence-context.fade-out { opacity: 0; }
-
-    body.size-s #sentence-context { font-size: 0.72rem; margin-bottom: 0.5rem; }
-    body.size-m #sentence-context { font-size: clamp(0.85rem, 1.8vw, 1.05rem); }
-    body.size-l #sentence-context { font-size: clamp(1rem, 2.3vw, 1.4rem); }
 
     /* ── Blur mode background (shares layout with peek overlay) ─── */
     #blur-bg {
@@ -87,7 +83,7 @@
     body.blur-on.sentence-mode #sentence-context { display: none; }
 
     /* Ensure word/sentence sit above the blurred background */
-    #word, #sentence-context { position: relative; z-index: 2; }
+    #word, #sentence-context, #guide { position: relative; z-index: 2; }
 
     /* ── Top mode indicator ───────────────────────────────────── */
     #mode-indicator {
@@ -207,7 +203,7 @@
       inset: 0;
       padding: clamp(2.5rem, 6vw, 5rem) clamp(2rem, 10vw, 9rem) 9rem;
       font-family: inherit;
-      font-size: 1.05rem;
+      font-size: max(0.8rem, calc(1.05rem * var(--text-scale, 1)));
       line-height: 1.9;
       color: #b0b0b0;
     }
@@ -249,7 +245,59 @@
     /* ── Controls get out of the way while you write ──────────── */
     #controls-left, #controls-right { transition: opacity 0.4s; z-index: 3; }
     body.typing #controls-left, body.typing #controls-right { opacity: 0.12; }
-    #options-btn { display: none; }
+    #controls-left {
+      display: none;
+      bottom: calc(4rem + var(--kb, 0px) + env(safe-area-inset-bottom));
+      left: auto;
+      right: 1.5rem;
+      padding: 0.9rem;
+      background: #181818;
+      border: 1px solid #333;
+      border-radius: 6px;
+      max-height: calc(100dvh - 6rem - var(--kb, 0px));
+      overflow-y: auto;
+    }
+    body.options-open #controls-left { display: flex; }
+    [hidden] { display: none !important; }
+
+    /* ── Guided entries ───────────────────────────────────────── */
+    #guide { text-align: center; max-width: min(36rem, 86vw); margin-bottom: 1.8rem; }
+    #guide-count { font-size: 0.7rem; color: #888; letter-spacing: 0.1em; margin-bottom: 0.5rem; }
+    #guide-prompt { font-size: clamp(1rem, 2vw, 1.25rem); color: #aaa; font-style: italic; line-height: 1.5; margin-bottom: 0.8rem; }
+
+    /* ── Pace ─────────────────────────────────────────────────── */
+    #word.held { color: #777; }
+    #pulse {
+      position: fixed;
+      top: calc((100dvh - var(--kb, 0px)) / 2 - 30px);
+      left: calc(50% - 30px);
+      width: 60px;
+      height: 60px;
+      border-radius: 50%;
+      border: 1.5px solid #3a6a3a;
+      opacity: 0;
+      pointer-events: none;
+      display: none;
+    }
+    body.pace-on #pulse { display: block; animation: pulse 1s ease-out infinite; }
+    @keyframes pulse {
+      0%       { transform: scale(0.6); opacity: 0.7; }
+      80%,100% { transform: scale(2.5); opacity: 0; }
+    }
+    @media (prefers-reduced-motion: reduce) { body.pace-on #pulse { animation: none; } }
+
+    #stats { font-size: 0.85rem; color: #aaa; }
+    #guide-input {
+      background: #0f0f0f;
+      border: 1px solid #2e2e2e;
+      color: #ddd;
+      padding: 0.6rem 0.8rem;
+      border-radius: 4px;
+      font-family: inherit;
+      font-size: 1rem;
+      line-height: 1.6;
+      resize: vertical;
+    }
 
     /* ── Entries ──────────────────────────────────────────────── */
     #entries-list { overflow-y: auto; max-height: 50vh; }
@@ -289,22 +337,14 @@
     #notice.error { color: #e0a070; }
 
     @media (max-width: 760px) {
-      #options-btn { display: block; }
-      #controls-left, #controls-right { bottom: calc(1.8rem + var(--kb, 0px) + env(safe-area-inset-bottom)); }
+      #controls-right .size-step { display: none; }
+      #controls-right { bottom: calc(1.8rem + var(--kb, 0px) + env(safe-area-inset-bottom)); }
       #controls-right { left: 0; right: 0; justify-content: center; }
-      #controls-right .btn { padding: 0.5rem 0.65rem; }
-      #controls-left {
-        display: none;
-        bottom: calc(5rem + var(--kb, 0px) + env(safe-area-inset-bottom));
-        left: 0.75rem;
-        right: 0.75rem;
-        padding: 0.9rem;
-        background: #181818;
-        border: 1px solid #333;
-        border-radius: 6px;
-      }
-      body.options-open #controls-left { display: flex; opacity: 1; }
-      .goal-row .btn { padding: 0.45rem 0.55rem; }
+      #controls-right { gap: 0.35rem; }
+      #controls-right .btn { padding: 0.5rem; letter-spacing: 0.04em; }
+      #controls-left { bottom: calc(5rem + var(--kb, 0px) + env(safe-area-inset-bottom)); left: 0.75rem; right: 0.75rem; }
+      .goal-row { flex-wrap: wrap; }
+      .goal-row .btn { padding: 0.45rem 0.5rem; letter-spacing: 0.04em; }
       #hint { bottom: calc(5.2rem + var(--kb, 0px)); }
       body.options-open #hint { opacity: 0; }
       #progress-bar { bottom: var(--kb, 0px); }
@@ -371,6 +411,12 @@
   <div id="blur-bg"></div>
   <div id="mode-indicator"></div>
   <div id="sentence-context"></div>
+  <div id="pulse"></div>
+  <div id="guide" hidden>
+    <div id="guide-count"></div>
+    <div id="guide-prompt"></div>
+    <button class="btn" id="guide-next">next</button>
+  </div>
   <div id="word"></div>
   <div id="hint">start typing</div>
 
@@ -395,10 +441,23 @@
       <button class="btn goal-time" data-mins="30">30m</button>
     </div>
     <div class="goal-row">
+      <span class="goal-label">pace</span>
+      <button class="btn pace-btn" data-wpm="15" title="15 words a minute">15</button>
+      <button class="btn pace-btn" data-wpm="25" title="25 words a minute">25</button>
+      <button class="btn pace-btn" data-wpm="40" title="40 words a minute">40</button>
+      <span class="goal-label" style="width:auto">per min</span>
+    </div>
+    <div class="goal-row">
+      <span class="goal-label">guide</span>
+      <button class="btn guide-btn" data-guide="checkin">check-in</button>
+      <button class="btn guide-btn" data-guide="reflection">evening</button>
+      <button class="btn" id="guide-own">your own</button>
+    </div>
+    <div class="goal-row">
       <span class="goal-label">size</span>
-      <button class="btn size-btn" data-size="s">S</button>
-      <button class="btn size-btn" data-size="m">M</button>
-      <button class="btn size-btn" data-size="l">L</button>
+      <button class="btn size-step" data-step="-1" aria-label="Smaller text">A−</button>
+      <button class="btn" id="size-reset" title="Reset text size"></button>
+      <button class="btn size-step" data-step="1" aria-label="Bigger text">A+</button>
     </div>
     <div class="goal-row">
       <span class="goal-label">mode</span>
@@ -406,10 +465,18 @@
       <button class="btn mode-btn" data-mode="sentence">sentence</button>
       <button class="btn" id="blur-toggle">blur</button>
     </div>
+    <div class="goal-row" id="folder-row" hidden>
+      <span class="goal-label">folder</span>
+      <button class="btn" id="folder-btn">choose</button>
+      <button class="btn" id="folder-off" hidden>stop</button>
+      <button class="btn" id="folder-reveal" hidden>show</button>
+    </div>
   </div>
 
   <!-- Right: peek + save -->
   <div id="controls-right">
+    <button class="btn size-step" data-step="-1" aria-label="Smaller text">A−</button>
+    <button class="btn size-step" data-step="1" aria-label="Bigger text">A+</button>
     <button id="options-btn" class="btn">options</button>
     <button id="peek-btn" class="btn">peek</button>
     <button id="entries-btn" class="btn">entries</button>
@@ -428,7 +495,7 @@
              autocorrect="off"
              autocapitalize="off"
              spellcheck="false">
-      <label class="check"><input type="checkbox" id="location-check"> include my location</label>
+      <label class="check" id="location-row"><input type="checkbox" id="location-check"> include my location</label>
       <div class="modal-hint">enter to save · esc to cancel</div>
       <div class="modal-actions">
         <button class="btn" id="save-cancel">cancel</button>
@@ -442,11 +509,24 @@
   <div id="entries-modal" class="overlay" role="dialog" aria-label="Entries">
     <div class="modal">
       <div class="modal-label">entries</div>
+      <div id="stats"></div>
       <div id="entries-list"></div>
-      <div class="modal-hint">Kept only in this browser. Download a copy now and then.</div>
+      <div class="modal-hint" id="entries-hint"></div>
       <div class="modal-actions">
         <button class="btn" id="entries-export">download all</button>
         <button class="btn" id="entries-close">close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Your own guide -->
+  <div id="guide-modal" class="overlay" role="dialog" aria-label="Your own guide">
+    <div class="modal">
+      <div class="modal-label">your own guide</div>
+      <textarea id="guide-input" rows="6" placeholder="One question per line"></textarea>
+      <div class="modal-actions">
+        <button class="btn" id="guide-cancel">cancel</button>
+        <button class="btn primary" id="guide-start">start</button>
       </div>
     </div>
   </div>
@@ -475,7 +555,12 @@
     const entriesModal = document.getElementById('entries-modal');
     const entriesList  = document.getElementById('entries-list');
 
+    // Present only inside the Mac app (mac/main.m)
+    const bridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.native;
+    const native = bridge ? message => bridge.postMessage(message) : null;
+
     // ── Writing state ──────────────────────────────────────────────────────────
+    let entry;               // { id, created, updated, text, tags, location, guide }
     let fullText   = '';
     let current    = '';
     let linePrefix = '';
@@ -493,27 +578,36 @@
 
     // ── Font size (persisted) ──────────────────────────────────────────────────
     const LS_SIZE = 'streamtype.fontsize';
-    function setFontSize(size) {
-      document.body.classList.remove('size-s', 'size-m', 'size-l');
-      document.body.classList.add('size-' + size);
-      localStorage.setItem(LS_SIZE, size);
-      document.querySelectorAll('.size-btn').forEach(b => {
-        b.classList.toggle('selected', b.dataset.size === size);
-      });
+    let scale = 1; // multiplies the responsive default size
+    let previewHandle;
+    function setScale(value) {
+      scale = Math.min(3, Math.max(0.3, value));
+      const root = document.documentElement.style;
+      root.setProperty('--scale', scale);
+      root.setProperty('--text-scale', Math.sqrt(scale)); // running text grows more gently
+      localStorage.setItem(LS_SIZE, scale);
+      document.getElementById('size-reset').textContent = Math.round(scale * 100) + '%';
     }
-    setFontSize(localStorage.getItem(LS_SIZE) || 'm');
+    function changeSize(step) { // 1 bigger, -1 smaller, 0 reset
+      setScale(step === 0 ? 1 : scale * 1.15 ** step);
+      if (current) return;
+      // Nothing on screen to judge by, so show a sample for a moment
+      wordEl.textContent = 'Aa';
+      clearTimeout(previewHandle);
+      previewHandle = setTimeout(renderWord, 900);
+    }
+    const savedSize = localStorage.getItem(LS_SIZE);
+    setScale({ s: 0.4, m: 1, l: 1.5 }[savedSize] || Number(savedSize) || 1); // s/m/l: older versions
 
-    document.querySelectorAll('.size-btn').forEach(btn => {
-      btn.addEventListener('click', e => {
-        e.preventDefault();
-        setFontSize(btn.dataset.size);
-      });
-    });
+    document.querySelectorAll('.size-step').forEach(btn =>
+      btn.addEventListener('click', () => changeSize(Number(btn.dataset.step))));
+    document.getElementById('size-reset').addEventListener('click', () => changeSize(0));
 
     // ── Sentence context (derived from fullText) ───────────────────────────────
     function getSentenceContext() {
-      if (!fullText) return '';
-      const trimmed = fullText.replace(/\s+$/, '');
+      const text = fullText.slice(guideFloor()); // leave the guide's question out
+      if (!text) return '';
+      const trimmed = text.replace(/\s+$/, '');
       let boundary = -1;
       for (let i = trimmed.length - 1; i >= 0; i--) {
         const c = trimmed[i];
@@ -587,10 +681,11 @@
     });
 
     // ── Word counting ──────────────────────────────────────────────────────────
-    function wordCount() {
-      const all = (fullText + ' ' + current).trim();
-      return all === '' ? 0 : all.split(/\s+/).filter(Boolean).length;
+    function countWords(text, guide) {
+      if (guide) for (const q of guide.questions) text = text.replace(`## ${q.prompt}\n`, '\n');
+      return text.replace(/^#{1,3} /gm, '').split(/\s+/).filter(Boolean).length;
     }
+    function wordCount() { return countWords(documentText(), entry.guide); }
 
     // ── Progress strip + bar ───────────────────────────────────────────────────
     function updateProgress() {
@@ -619,6 +714,7 @@
         }
       }
 
+      renderGuide();
       progressEl.style.width = pct + '%';
       progressEl.className   = state || '';
       statEl.textContent     = parts.join('  ·  ');
@@ -705,6 +801,7 @@
     // ── Commit ─────────────────────────────────────────────────────────────────
     function commit(sep) {
       if (current === '' && sep === ' ') return;
+      releaseHeld();
       const word = current && wrapInline(current);
 
       if (linePrefix) {
@@ -736,8 +833,12 @@
     // Called with no current word: bring the previous one back
     function recoverWord() {
       if (linePrefix) { linePrefix = ''; updateModeIndicator(); return; }
+      const floor   = guideFloor();
       const trimmed = fullText.trimEnd();
-      if (trimmed.length === 0) return;
+      if (trimmed.length <= floor && !fullText.slice(floor).trim()) { // don't eat the question
+        fullText = fullText.slice(0, floor);
+        return;
+      }
 
       const lastSep = Math.max(trimmed.lastIndexOf(' '), trimmed.lastIndexOf('\n'));
       if (lastSep === -1) { current = trimmed; fullText = ''; }
@@ -824,10 +925,11 @@
 
     // ── Save dialog ────────────────────────────────────────────────────────────
     function openSaveDialog() {
-      if (documentText().trim() === '') { notify('nothing to save yet'); return; }
+      if (wordCount() === 0) { notify('nothing to save yet'); return; }
       closeEntries();
+      document.body.classList.remove('options-open');
       saveModal.classList.add('visible');
-      tagsInput.value = '';
+      tagsInput.value = (entry.tags || []).join(', ');
       setTimeout(() => tagsInput.focus(), 30);
     }
     function closeSaveDialog() {
@@ -858,7 +960,7 @@
     function fileName(ts) {
       const d = new Date(ts);
       return `stream-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` +
-             `-${pad(d.getHours())}-${pad(d.getMinutes())}.md`;
+             `-${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}.md`;
     }
     function download(name, content) {
       const a    = document.createElement('a');
@@ -868,16 +970,26 @@
       setTimeout(() => URL.revokeObjectURL(a.href), 10000);
     }
 
+    // One entry as a Markdown file
+    function asMarkdown(e) {
+      let fm = `---\ncreated: ${new Date(e.created).toISOString()}\n`;
+      if (e.location) fm += `location: ${e.location}\n`;
+      if (e.tags && e.tags.length) fm += `tags: [${e.tags.join(', ')}]\n`;
+      return fm + '---\n\n' + e.text;
+    }
+
     async function doSave(tags) {
-      // Snapshot first: the dialogs below are async and you may keep typing
-      const text     = documentText();
-      const created  = entry.created;
-      const filename = fileName(created);
-      const withLocation = locationEl.checked;
+      entry.tags = tags;
+      if (!locationEl.checked) delete entry.location;
+      storeNow(true);
+      const id       = entry.id;
+      const saved    = { ...entry, text: documentText() }; // you may keep typing meanwhile
+      const filename = fileName(saved.created);
+      const toFolder = folder && folder.ready && !storeFailed;
 
       // The picker needs a fresh click/keypress, so it goes before geolocation
       let handle = null;
-      if (window.showSaveFilePicker) {
+      if (!toFolder && !native && window.showSaveFilePicker) {
         try {
           handle = await window.showSaveFilePicker({
             id: 'streamtype', // the browser reopens the last folder used
@@ -889,18 +1001,21 @@
         }
       }
 
-      let fm = `---\ncreated: ${new Date(created).toISOString()}\n`;
-      if (withLocation) {
+      if (locationEl.checked) {
         try {
           const pos = await new Promise((res, rej) =>
             navigator.geolocation.getCurrentPosition(res, rej, { timeout: 5000 })
           );
-          fm += `location: ${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)}\n`;
+          saved.location = `${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)}`;
+          if (entry.id === id) { entry.location = saved.location; storeNow(true); }
         } catch (_) { /* declined or unavailable */ }
       }
-      if (tags.length) fm += `tags: [${tags.join(', ')}]\n`;
-      const content = fm + '---\n\n' + text;
 
+      if (toFolder) {
+        await syncFolder();
+        if (folder.ready) { notify(`saved to ${folder.name}`); return; }
+      }
+      const content = asMarkdown(saved);
       if (handle) {
         try {
           const w = await handle.createWritable();
@@ -910,8 +1025,18 @@
           return;
         } catch (_) { /* fall back to a plain download */ }
       }
-      download(filename, content);
-      notify('downloaded');
+      await saveCopy(filename, content);
+    }
+
+    async function saveCopy(name, content) {
+      if (native) {
+        try {
+          if (await native({ op: 'save', name, text: content })) notify('saved');
+        } catch (_) { notify('could not save the file. Try another place.', true); }
+      } else {
+        download(name, content);
+        notify('downloaded');
+      }
     }
 
     const LS_LOCATION = 'streamtype.location';
@@ -921,7 +1046,8 @@
 
     copyBtn.addEventListener('click', async () => {
       try {
-        await navigator.clipboard.writeText(documentText());
+        if (native) await native({ op: 'copy', text: documentText() });
+        else await navigator.clipboard.writeText(documentText());
         closeSaveDialog();
         notify('copied');
       } catch (_) { notify('could not copy', true); }
@@ -939,7 +1065,6 @@
     // ── Entries: every session is autosaved in this browser ────────────────────
     const ENTRY_PREFIX = 'streamtype.entry.';
     const RESUME_MS    = 8 * 60 * 60 * 1000; // reopen the last entry within 8 hours
-    let entry;               // { id, created, updated, text }
     let storeHandle = null;
     let releaseLock = null;
 
@@ -955,25 +1080,33 @@
         .sort((a, b) => b.updated - a.updated);
     }
 
-    function storeNow() {
+    let storeFailed = false;
+    // Returns whether the text is safely stored.
+    // force: something other than the text changed (tags, guide position)
+    function storeNow(force = false) {
       clearTimeout(storeHandle);
       storeHandle = null;
       const text = documentText();
-      if (text === entry.text) return;
+      if (text === entry.text && !force) return true;
       const next = { ...entry, text, updated: Date.now() };
       try {
-        if (text.trim()) localStorage.setItem(ENTRY_PREFIX + entry.id, JSON.stringify(next));
-        else             localStorage.removeItem(ENTRY_PREFIX + entry.id);
+        if (countWords(text, entry.guide)) localStorage.setItem(ENTRY_PREFIX + entry.id, JSON.stringify(next));
+        else                               localStorage.removeItem(ENTRY_PREFIX + entry.id);
         entry = next;
-        if (noticeEl.classList.contains('error')) notify('');
+        if (storeFailed) notify('');
+        storeFailed = false;
+        scheduleSync();
+        return true;
       } catch (_) {
+        storeFailed = true;
         notify('autosave is failing. Save this entry to a file now.', true);
+        return false;
       }
     }
     function scheduleStore() {
-      if (storeHandle === null) storeHandle = setTimeout(storeNow, 300);
+      if (storeHandle === null) storeHandle = setTimeout(() => storeNow(), 300);
     }
-    window.addEventListener('pagehide', storeNow);
+    window.addEventListener('pagehide', () => storeNow());
     document.addEventListener('visibilitychange', () => { if (document.hidden) storeNow(); });
 
     // One window per entry, so two windows can't overwrite each other.
@@ -993,6 +1126,7 @@
     }
 
     function showEntry(e) {
+      releaseHeld();
       fullText   = e.text;
       current    = '';
       linePrefix = '';
@@ -1008,17 +1142,21 @@
       hintEl.classList.toggle('hidden', !!fullText);
     }
 
+    // Another window may have added to it since the list was read
+    function latest(e) { return JSON.parse(localStorage.getItem(ENTRY_PREFIX + e.id)) || e; }
+
     async function openEntry(e) {
       if (e.id !== entry.id) {
+        if (!storeNow()) { closeEntries(); return; } // don't drop text that isn't stored
         if (!await lockEntry(e.id)) { notify('open in another window'); return; }
         storeNow();
-        showEntry(e);
+        showEntry(latest(e));
       }
       closeEntries();
     }
 
     function newEntry() {
-      storeNow();
+      if (!storeNow()) return false; // don't drop text that isn't stored
       showEntry(freshEntry());
       lockEntry(entry.id);
       clearInterval(timerHandle);
@@ -1027,13 +1165,36 @@
       timerLeft    = timerGoal;
       updateProgress();
       inputEl.focus();
+      return true;
     }
 
-    function wordsIn(text) { return text.split(/\s+/).filter(Boolean).length; }
+    // ── Daily total and streak, from the entries themselves ────────────────────
+    function dayKey(date) { return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`; }
+    function renderStats(all) {
+      const days = new Map();
+      let total = 0;
+      for (const e of all) {
+        const count = countWords(e.text, e.guide);
+        const key   = dayKey(new Date(e.created));
+        days.set(key, (days.get(key) || 0) + count);
+        total += count;
+      }
+      const day   = new Date();
+      const today = days.get(dayKey(day)) || 0;
+      let streak  = 0;
+      if (!today) day.setDate(day.getDate() - 1); // today isn't over yet
+      while (days.has(dayKey(day))) { streak++; day.setDate(day.getDate() - 1); }
+      document.getElementById('stats').textContent =
+        `${today.toLocaleString()} today · ${streak} day streak · ${total.toLocaleString()} words in all`;
+    }
 
     function renderEntries() {
       entriesList.replaceChildren();
       const all = readEntries();
+      renderStats(all);
+      document.getElementById('entries-hint').textContent = folder && folder.ready
+        ? `Copies are written to ${folder.name}.`
+        : 'Kept only in this browser. Download a copy now and then.';
       if (!all.length) entriesList.textContent = 'Nothing here yet.';
       for (const e of all) {
         const row  = document.createElement('div');
@@ -1046,7 +1207,7 @@
         text.textContent = e.text.replace(/[#*]/g, '').trim().slice(0, 120);
         const meta = document.createElement('span');
         meta.className   = 'entry-meta';
-        const count = wordsIn(e.text);
+        const count = countWords(e.text, e.guide);
         meta.textContent = new Date(e.created).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) +
                            ` · ${count} ${count === 1 ? 'word' : 'words'}` + (e.id === entry.id ? ' · open now' : '');
         open.append(text, meta);
@@ -1058,11 +1219,13 @@
           del.className   = 'btn';
           del.textContent = 'delete';
           del.addEventListener('click', async () => {
-            if (!confirm('Delete this entry? This cannot be undone.')) return;
+            if (!confirm('Delete this entry? This cannot be undone.' +
+              (localStorage.getItem(FILED_PREFIX + e.id) ? ' Its file in your folder stays.' : ''))) return;
             // Another window would write its entry straight back
             const held = navigator.locks ? (await navigator.locks.query().catch(() => ({ held: [] }))).held : [];
             if (held.some(l => l.name === ENTRY_PREFIX + e.id)) { notify('open in another window'); return; }
             localStorage.removeItem(ENTRY_PREFIX + e.id);
+            localStorage.removeItem(FILED_PREFIX + e.id);
             renderEntries();
           });
           row.append(del);
@@ -1071,6 +1234,7 @@
       }
     }
     function openEntries() {
+      document.body.classList.remove('options-open');
       storeNow();
       renderEntries();
       entriesModal.classList.add('visible');
@@ -1087,9 +1251,309 @@
     document.getElementById('entries-export').addEventListener('click', () => {
       const all = readEntries();
       if (!all.length) return;
-      download(`streamtype-all-${fileName(Date.now()).slice(7)}`, all.map(e =>
+      saveCopy(`streamtype-all-${fileName(Date.now()).slice(7)}`, all.map(e =>
         `<!-- ${new Date(e.created).toISOString()} -->\n\n${e.text.trim()}\n`).join('\n---\n\n'));
     });
+
+    // ── Guides: answer one question at a time ──────────────────────────────────
+    const GUIDES = {
+      checkin: [
+        { prompt: 'How am I feeling right now?',       goal: 50 },
+        { prompt: "Three things I'm grateful for",     goal: 75 },
+        { prompt: "What's my intention for today?",    goal: 50 },
+        { prompt: 'What would make today great?',      goal: 75 },
+      ],
+      reflection: [
+        { prompt: 'What happened today that stood out?', goal: 100 },
+        { prompt: 'What did I learn?',                   goal: 75 },
+        { prompt: 'What am I letting go of?',            goal: 50 },
+      ],
+    };
+    const guideEl = document.getElementById('guide');
+
+    // Where the current answer starts; backspace stops here
+    function guideFloor() { return entry && entry.guide ? entry.guide.floor : 0; }
+
+    function startGuide(questions) {
+      if (wordCount() > 0 && !newEntry()) return; // the current one is safe in entries
+      fullText = '';
+      entry.guide = { questions, index: 0, floor: 0 };
+      askQuestion();
+      document.body.classList.remove('options-open');
+      inputEl.focus();
+    }
+    function askQuestion() {
+      const guide = entry.guide;
+      if (fullText) fullText = fullText.trimEnd() + '\n\n';
+      fullText   += `## ${guide.questions[guide.index].prompt}\n\n`;
+      guide.floor = fullText.length;
+      resetInput();
+      renderWord();
+      renderSentenceContext();
+      updateBlurBg();
+      updateProgress();
+      hintEl.classList.add('hidden');
+    }
+    function nextQuestion() {
+      const guide = entry.guide;
+      if (!guide || guide.index >= guide.questions.length) return;
+      if (current) commit('\n');
+      linePrefix = '';
+      boldMode   = italicMode = false;
+      updateModeIndicator();
+      guide.index++;
+      if (guide.index < guide.questions.length) askQuestion();
+      else {
+        resetInput();
+        updateProgress();
+        notify(`all answered · ${wordCount()} words`);
+      }
+      storeNow(true);
+    }
+    function renderGuide() {
+      const guide = entry.guide;
+      guideEl.hidden = !guide || guide.index >= guide.questions.length;
+      if (guideEl.hidden) return;
+      const { prompt, goal } = guide.questions[guide.index];
+      const words = countWords(documentText().slice(guide.floor));
+      document.getElementById('guide-count').textContent =
+        `${guide.index + 1} of ${guide.questions.length} · ` + (goal ? `${words} / ${goal} words` : `${words} words`);
+      document.getElementById('guide-prompt').textContent = prompt;
+      document.getElementById('guide-next').textContent = guide.index + 1 < guide.questions.length ? 'next' : 'finish';
+    }
+
+    const LS_GUIDE   = 'streamtype.guide';
+    const guideModal = document.getElementById('guide-modal');
+    const guideInput = document.getElementById('guide-input');
+    function closeGuideDialog() { guideModal.classList.remove('visible'); inputEl.focus(); }
+
+    document.querySelectorAll('.guide-btn').forEach(btn =>
+      btn.addEventListener('click', () => startGuide(GUIDES[btn.dataset.guide])));
+    document.getElementById('guide-next').addEventListener('click', () => { nextQuestion(); inputEl.focus(); });
+    document.getElementById('guide-own').addEventListener('click', () => {
+      guideInput.value = localStorage.getItem(LS_GUIDE) || '';
+      guideModal.classList.add('visible');
+      guideInput.focus();
+    });
+    document.getElementById('guide-cancel').addEventListener('click', closeGuideDialog);
+    document.getElementById('guide-start').addEventListener('click', () => {
+      const questions = guideInput.value.split('\n').map(l => l.trim()).filter(Boolean).map(prompt => ({ prompt }));
+      if (!questions.length) return;
+      localStorage.setItem(LS_GUIDE, guideInput.value);
+      closeGuideDialog();
+      startGuide(questions);
+    });
+
+    // ── Pace: short bursts are free, then words wait for the chosen speed ──────
+    const BURST  = 6;    // words
+    let pace     = 0;    // words per minute, 0 = off
+    let allowance = BURST;
+    let refilled = 0;
+    let heldSep  = null; // the space or newline waiting to go through
+    let heldHandle;
+
+    function takeWord() {
+      if (!pace) return true;
+      const now = Date.now();
+      allowance = Math.min(BURST, allowance + (now - refilled) / 60000 * pace);
+      refilled  = now;
+      if (allowance < 1) return false;
+      allowance--;
+      return true;
+    }
+    function hold(sep) {
+      heldSep = sep;
+      wordEl.classList.add('held');
+      heldHandle = setInterval(() => {
+        if (!takeWord()) return;
+        commit(heldSep);
+        resetInput();
+      }, 80);
+    }
+    function releaseHeld() {
+      clearInterval(heldHandle);
+      heldSep = null;
+      wordEl.classList.remove('held');
+    }
+    document.querySelectorAll('.pace-btn').forEach(btn => btn.addEventListener('click', () => {
+      const wpm = Number(btn.dataset.wpm);
+      pace      = pace === wpm ? 0 : wpm;
+      allowance = BURST;
+      refilled  = Date.now();
+      document.body.classList.toggle('pace-on', pace > 0);
+      document.querySelectorAll('.pace-btn').forEach(b => b.classList.toggle('selected', Number(b.dataset.wpm) === pace));
+    }));
+
+    // ── Folder: keep every entry as a Markdown file on disk ────────────────────
+    // Two ways in: the Mac app's bridge, or the browser's folder picker (Chrome, Edge).
+    // `folder` is { name, ready, read(name), write(name, text) }.
+    const FILED_PREFIX = 'streamtype.filed.'; // per entry: { updated, name, hash }
+    const folderBtn    = document.getElementById('folder-btn');
+    const folderOff    = document.getElementById('folder-off');
+    const folderReveal = document.getElementById('folder-reveal');
+    let folder     = null;
+    let syncHandle = null;
+    let syncing    = null;
+    let syncAgain  = false;
+
+    function hash(text) {
+      let h = 5381;
+      for (let i = 0; i < text.length; i++) h = (h * 33 ^ text.charCodeAt(i)) >>> 0;
+      return h;
+    }
+
+    async function fileEntry(e, folder) {
+      const key    = FILED_PREFIX + e.id;
+      const record = JSON.parse(localStorage.getItem(key) || 'null');
+      if (record && record.updated === e.updated) return;
+      const text = asMarkdown(e);
+      let name   = record ? record.name : fileName(e.created);
+      // Never overwrite a file that isn't exactly what we last wrote
+      for (let n = 2; ; n++) {
+        const existing = await folder.read(name);
+        if (existing === null || existing === text) break;
+        if (record && name === record.name && hash(existing) === record.hash) break;
+        name = fileName(e.created).replace('.md', `-${n}.md`);
+      }
+      await folder.write(name, text);
+      localStorage.setItem(key, JSON.stringify({ updated: e.updated, name, hash: hash(text) }));
+    }
+    async function syncPass() {
+      const pass = async () => { for (const e of readEntries()) await fileEntry(e, folder); };
+      try {
+        if (navigator.locks) await navigator.locks.request('streamtype.sync', pass);
+        else await pass();
+      } catch (_) {
+        folder.ready = false;
+        renderFolder();
+        notify(`could not write to ${folder.name}. Open options and choose the folder again.`, true);
+      }
+    }
+    function syncFolder() {
+      clearTimeout(syncHandle);
+      syncHandle = null;
+      if (!folder || !folder.ready) return Promise.resolve();
+      syncAgain = true;
+      if (!syncing) {
+        syncing = (async () => {
+          while (syncAgain && folder && folder.ready) { syncAgain = false; await syncPass(); }
+        })().finally(() => { syncing = null; });
+      }
+      return syncing;
+    }
+    function scheduleSync() {
+      if (syncHandle === null) syncHandle = setTimeout(syncFolder, 1500);
+    }
+    async function flushForQuit() { // called by the Mac app before it quits
+      const stored = storeNow();
+      await syncFolder();
+      if (stored || !folder) return;
+      // Browser storage is full: the folder is the only place left
+      const base = fileName(entry.created).replace('.md', '-recovered');
+      let name = base + '.md';
+      for (let n = 2; await folder.read(name) !== null; n++) name = `${base}-${n}.md`;
+      await folder.write(name, asMarkdown({ ...entry, text: documentText() }));
+    }
+
+    function renderFolder() {
+      folderBtn.textContent = !folder ? 'choose' : folder.ready ? folder.name : `reconnect ${folder.name}`;
+      folderBtn.classList.toggle('selected', !!folder && folder.ready);
+      folderOff.hidden    = !folder || !!native;
+      folderReveal.hidden = !native;
+    }
+    async function useFolder(next, isNew) {
+      const old = folder;
+      if (old) old.ready = false; // stops a running sync after its current pass
+      if (syncing) await syncing;
+      if (isNew) { // write everything afresh in the new place
+        Object.keys(localStorage).filter(k => k.startsWith(FILED_PREFIX)).forEach(k => localStorage.removeItem(k));
+      }
+      folder = next;
+      renderFolder();
+      if (noticeEl.classList.contains('error')) notify('');
+      storeNow();
+      await syncFolder();
+    }
+
+    function nativeFolder({ name, path }) {
+      return {
+        name, ready: true,
+        read:  file => native({ op: 'read', path, name: file }),
+        write: (file, text) => native({ op: 'write', path, name: file, text }),
+      };
+    }
+    function browserFolder(dir, ready) {
+      return {
+        name: dir.name, ready, dir,
+        async read(name) {
+          try { return await (await (await dir.getFileHandle(name)).getFile()).text(); }
+          catch (e) { if (e.name === 'NotFoundError') return null; throw e; }
+        },
+        async write(name, text) {
+          const w = await (await dir.getFileHandle(name, { create: true })).createWritable();
+          await w.write(text);
+          await w.close();
+        },
+      };
+    }
+
+    // Folder handles can't go in localStorage, so they live in IndexedDB
+    function handleStore(mode, run) {
+      return new Promise((resolve, reject) => {
+        const open = indexedDB.open('streamtype', 1);
+        open.onupgradeneeded = () => open.result.createObjectStore('handles');
+        open.onerror   = () => reject(open.error);
+        open.onsuccess = () => {
+          const tx  = open.result.transaction('handles', mode);
+          const req = run(tx.objectStore('handles'));
+          tx.oncomplete = () => { open.result.close(); resolve(req.result); };
+          tx.onerror    = () => { open.result.close(); reject(tx.error); };
+        };
+      });
+    }
+
+    async function connectFolder() {
+      document.getElementById('folder-row').hidden = !native && !window.showDirectoryPicker;
+      document.getElementById('location-row').hidden = !!native;
+      if (native) {
+        locationEl.checked = false;
+        await useFolder(nativeFolder(await native({ op: 'folder' })), false);
+      } else if (window.showDirectoryPicker) {
+        const dir = await handleStore('readonly', s => s.get('folder')).catch(() => null);
+        if (dir) {
+          const ready = await dir.queryPermission({ mode: 'readwrite' }) === 'granted';
+          await useFolder(browserFolder(dir, ready), false);
+          if (!ready) notify(`open options and reconnect ${dir.name} to keep saving there`);
+        }
+      }
+      renderFolder();
+    }
+
+    folderBtn.addEventListener('click', async () => {
+      try {
+        if (native) {
+          const chosen = await native({ op: 'choose' });
+          if (chosen) await useFolder(nativeFolder(chosen), true);
+        } else if (folder && !folder.ready && await folder.dir.requestPermission({ mode: 'readwrite' }) === 'granted') {
+          await useFolder(browserFolder(folder.dir, true), false);
+        } else {
+          const dir = await window.showDirectoryPicker({ id: 'streamtype', mode: 'readwrite' });
+          await handleStore('readwrite', s => s.put(dir, 'folder'));
+          await useFolder(browserFolder(dir, true), true);
+        }
+        if (folder && folder.ready) notify(`saving to ${folder.name}`);
+      } catch (e) {
+        if (e.name !== 'AbortError') notify('could not use that folder', true);
+      }
+      inputEl.focus();
+    });
+    folderOff.addEventListener('click', async () => {
+      if (syncing) await syncing;
+      await handleStore('readwrite', s => s.delete('folder')).catch(() => {});
+      folder = null;
+      renderFolder();
+    });
+    folderReveal.addEventListener('click', () => native({ op: 'reveal' }));
 
     // ── Keyboard ──────────────────────────────────────────────────────────────
     // The textarea holds a sentinel plus the current word. If the sentinel is
@@ -1117,6 +1581,11 @@
       const value = inputEl.value;
       const text  = value.replaceAll(SENTINEL, '');
       markTyping();
+      if (heldSep !== null) {
+        // Waiting for the pace: ignore new letters, but let backspace edit the word
+        if (text.length >= current.length) { resetInput(); return; }
+        releaseHeld();
+      }
 
       if (!composing && !value.includes(SENTINEL) && text === '') {
         if (current) current = ''; // word-delete took the whole word
@@ -1133,6 +1602,13 @@
         current = text; // may contain IME spaces, so don't split yet
       } else {
         const parts = text.split(/(\s)/);
+        if (parts.length === 3 && !parts[2] && parts[0] && !takeWord()) {
+          current = parts[0];
+          hold(parts[1] === '\n' ? '\n' : ' ');
+          resetInput();
+          renderWord();
+          return;
+        }
         for (let i = 0; i + 1 < parts.length; i += 2) {
           current = parts[i];
           commit(parts[i + 1] === '\n' ? '\n' : ' ');
@@ -1158,7 +1634,7 @@
     document.addEventListener('keydown', e => {
       if (e.isComposing) return;
       if (modalOpen()) {
-        if (e.key === 'Escape') { closeSaveDialog(); closeEntries(); }
+        if (e.key === 'Escape') { closeSaveDialog(); closeEntries(); closeGuideDialog(); }
         return;
       }
 
@@ -1168,6 +1644,16 @@
       const key   = e.key.toLowerCase();
 
       if (e.key === 'Tab') { e.preventDefault(); showPeek(); return; }
+      if (e.key === 'Escape') { document.body.classList.remove('options-open'); return; }
+      if (mod && e.key === 'Enter') { e.preventDefault(); nextQuestion(); return; }
+
+      // Text size. Accented layouts put letters on these keys, hence e.code
+      const accented = /[^\x00-\x7f]/.test(e.key);
+      const step = ['+', '='].includes(e.key) || (accented && e.code === 'Equal') ? 1
+                 : ['-', '_'].includes(e.key) || (accented && e.code === 'Minus') ? -1
+                 : e.code === 'Digit0' || e.key === '0' ? 0 : null;
+      if (mod && step !== null) { e.preventDefault(); changeSize(step); return; }
+      if (mod && key === 'n') { e.preventDefault(); newEntry(); return; }
 
       // Physical key: on some layouts (e.g. Lithuanian) the number row types letters
       const digit = /^Digit([123])$/.exec(e.code);
@@ -1225,8 +1711,9 @@
       const last = readEntries()[0];
       if (last && Date.now() - last.updated < RESUME_MS && await lockEntry(last.id)) {
         if (documentText()) { lockEntry(entry.id); return; } // already typing: leave it be
-        showEntry(last);
-        const count = wordsIn(last.text);
+        const e = latest(last);
+        showEntry(e);
+        const count = countWords(e.text, e.guide);
         notify(`picked up where you left off · ${count} ${count === 1 ? 'word' : 'words'}`);
       } else {
         lockEntry(entry.id);
@@ -1235,6 +1722,8 @@
 
     // Ask the browser not to evict entries when space runs low
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+
+    connectFolder();
 
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
       navigator.serviceWorker.register('sw.js').catch(() => {});

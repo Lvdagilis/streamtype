@@ -8,7 +8,17 @@ Installable on desktop and phone. No build step, no account, works offline. Your
 
 Live: https://lvdagilis.github.io/streamtype
 
-Install it as an app:
+### Mac app
+
+A small native window with its own Dock icon. No server, no browser. In a copy of this repository, run:
+
+```bash
+./mac/build.sh
+```
+
+It builds the app on your Mac and puts it in Applications. It needs macOS 11 or later and Apple's command line tools (the script offers to install them). Entries are written to `Documents/streamtype`; change the folder under **options**. **View → Keep on Top** makes it float above other windows. Run the script again after updating.
+
+### From the browser
 
 - **Chrome / Edge:** install icon in the address bar
 - **iPhone / iPad:** Safari → Share → Add to Home Screen
@@ -30,7 +40,11 @@ An update to the site shows up the second time you open the app.
 - **Entries** — reopen, delete or download everything you've written. Clearing site data erases entries, so download copies of what matters
 - **Writing goals** — word targets (250 / 500 / 750 — the last is roughly Julia Cameron's three morning pages) or timed sessions (5–30 min)
 - **Save as `.md`** — with the time you started, optional location, and optional tags in YAML frontmatter. Or copy the text to the clipboard
-- **Adjustable font size** — small for working in public, large for distraction-free home use
+- **Text size** — `A−` / `A+`, from 30% to 300%, remembered between visits
+- **Folder** — keep every entry as a Markdown file in a folder you choose, such as one in your Obsidian vault (Mac app, Chrome and Edge on desktop). Files you've edited elsewhere are never overwritten; a new copy is written next to them
+- **Guides** — a morning check-in, an evening reflection, or your own questions, one at a time
+- **Pace** — 15, 25 or 40 words a minute. Six words are free, then each word waits its turn and new letters are ignored until it goes through
+- **Daily total and streak** — at the top of entries
 
 ## Keyboard shortcuts
 
@@ -43,6 +57,9 @@ An update to the site shows up the second time you open the app.
 | `Cmd`/`Ctrl` + `B` | toggle **bold** |
 | `Cmd`/`Ctrl` + `I` | toggle *italic* |
 | `Cmd`/`Ctrl` + `S` | open save dialog |
+| `Cmd`/`Ctrl` + `+` / `-` / `0` | bigger / smaller / reset text |
+| `Cmd`/`Ctrl` + `Enter` | next question in a guide |
+| `Cmd`/`Ctrl` + `N` | new entry (in the installed app) |
 
 ## Saved file format
 
