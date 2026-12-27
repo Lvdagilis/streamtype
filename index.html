@@ -2,7 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="description" content="Write one word at a time.">
+  <meta name="theme-color" content="#0f0f0f">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <title>streamtype</title>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -11,7 +16,7 @@
       background: #0f0f0f;
       color: #e8e8e8;
       font-family: 'Georgia', serif;
-      height: 100dvh;
+      height: calc(100dvh - var(--kb, 0px)); /* --kb = on-screen keyboard (iOS) */
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -224,8 +229,90 @@
     #peek-overlay em     { font-style: italic; }
     #peek-overlay .current-word { color: #e8e8e8; border-bottom: 1px solid #555; }
 
-    /* ── Save modal ───────────────────────────────────────────── */
-    #save-modal {
+    /* ── Hidden text input: receives every keystroke, so on-screen
+          keyboards, dead keys and IMEs all work ───────────────── */
+    #input {
+      position: fixed;
+      top: 40%;
+      left: 50%;
+      width: 1px;
+      height: 1px;
+      font-size: 16px; /* below 16px iOS zooms in on focus */
+      opacity: 0;
+      border: 0;
+      padding: 0;
+      resize: none;
+      outline: none;
+      pointer-events: none;
+    }
+
+    /* ── Controls get out of the way while you write ──────────── */
+    #controls-left, #controls-right { transition: opacity 0.4s; z-index: 3; }
+    body.typing #controls-left, body.typing #controls-right { opacity: 0.12; }
+    #options-btn { display: none; }
+
+    /* ── Entries ──────────────────────────────────────────────── */
+    #entries-list { overflow-y: auto; max-height: 50vh; }
+    .entry {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.55rem 0;
+      border-bottom: 1px solid #262626;
+    }
+    .entry-open {
+      flex: 1;
+      min-width: 0;
+      background: none;
+      border: 0;
+      text-align: left;
+      font-family: inherit;
+      color: #c8c8c8;
+      cursor: pointer;
+    }
+    .entry-open:hover { color: #fff; }
+    .entry-text { display: block; font-size: 0.92rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .entry-meta { display: block; font-size: 0.7rem; color: #888; margin-top: 0.2rem; }
+    .check { font-size: 0.8rem; color: #999; display: flex; gap: 0.5rem; align-items: center; }
+
+    #notice {
+      position: fixed;
+      top: 3.2rem;
+      left: 50%;
+      transform: translateX(-50%);
+      max-width: 90vw;
+      text-align: center;
+      font-size: 0.8rem;
+      color: #9a9a9a;
+      z-index: 120;
+    }
+    #notice.error { color: #e0a070; }
+
+    @media (max-width: 760px) {
+      #options-btn { display: block; }
+      #controls-left, #controls-right { bottom: calc(1.8rem + var(--kb, 0px) + env(safe-area-inset-bottom)); }
+      #controls-right { left: 0; right: 0; justify-content: center; }
+      #controls-right .btn { padding: 0.5rem 0.65rem; }
+      #controls-left {
+        display: none;
+        bottom: calc(5rem + var(--kb, 0px) + env(safe-area-inset-bottom));
+        left: 0.75rem;
+        right: 0.75rem;
+        padding: 0.9rem;
+        background: #181818;
+        border: 1px solid #333;
+        border-radius: 6px;
+      }
+      body.options-open #controls-left { display: flex; opacity: 1; }
+      .goal-row .btn { padding: 0.45rem 0.55rem; }
+      #hint { bottom: calc(5.2rem + var(--kb, 0px)); }
+      body.options-open #hint { opacity: 0; }
+      #progress-bar { bottom: var(--kb, 0px); }
+      #stat-strip { bottom: calc(0.5rem + var(--kb, 0px)); }
+    }
+
+    /* ── Modals ───────────────────────────────────────────────── */
+    .overlay {
       position: fixed;
       inset: 0;
       background: rgba(0, 0, 0, 0.78);
@@ -234,15 +321,14 @@
       justify-content: center;
       z-index: 100;
     }
-    #save-modal.visible { display: flex; }
+    .overlay.visible { display: flex; }
 
     .modal {
       background: #181818;
       border: 1px solid #333;
       border-radius: 6px;
       padding: 1.6rem 1.6rem 1.3rem;
-      min-width: 360px;
-      max-width: 90vw;
+      width: min(30rem, 92vw);
       display: flex;
       flex-direction: column;
       gap: 1rem;
@@ -265,7 +351,7 @@
       padding: 0.6rem 0.8rem;
       border-radius: 4px;
       font-family: inherit;
-      font-size: 0.95rem;
+      font-size: 1rem;
       outline: none;
       transition: border-color 0.15s;
     }
@@ -280,6 +366,8 @@
 </head>
 <body>
 
+  <textarea id="input" aria-label="Write" autocomplete="off" spellcheck="false" rows="1"></textarea>
+  <div id="notice" role="status"></div>
   <div id="blur-bg"></div>
   <div id="mode-indicator"></div>
   <div id="sentence-context"></div>
@@ -322,14 +410,17 @@
 
   <!-- Right: peek + save -->
   <div id="controls-right">
+    <button id="options-btn" class="btn">options</button>
     <button id="peek-btn" class="btn">peek</button>
+    <button id="entries-btn" class="btn">entries</button>
+    <button id="new-btn" class="btn" title="Start a new entry. This one stays in entries.">new</button>
     <button id="save-btn" class="btn">save</button>
   </div>
 
   <!-- Save modal -->
-  <div id="save-modal">
+  <div id="save-modal" class="overlay" role="dialog" aria-label="Save entry">
     <div class="modal">
-      <div class="modal-label">save journal entry</div>
+      <div class="modal-label">save as markdown</div>
       <input id="tags-input"
              type="text"
              placeholder="tags (comma or space separated, optional)"
@@ -337,10 +428,25 @@
              autocorrect="off"
              autocapitalize="off"
              spellcheck="false">
+      <label class="check"><input type="checkbox" id="location-check"> include my location</label>
       <div class="modal-hint">enter to save · esc to cancel</div>
       <div class="modal-actions">
         <button class="btn" id="save-cancel">cancel</button>
+        <button class="btn" id="save-copy">copy text</button>
         <button class="btn primary" id="save-confirm">save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Entries modal -->
+  <div id="entries-modal" class="overlay" role="dialog" aria-label="Entries">
+    <div class="modal">
+      <div class="modal-label">entries</div>
+      <div id="entries-list"></div>
+      <div class="modal-hint">Kept only in this browser. Download a copy now and then.</div>
+      <div class="modal-actions">
+        <button class="btn" id="entries-export">download all</button>
+        <button class="btn" id="entries-close">close</button>
       </div>
     </div>
   </div>
@@ -362,6 +468,12 @@
     const saveConfirm = document.getElementById('save-confirm');
     const sentenceEl  = document.getElementById('sentence-context');
     const blurBgEl    = document.getElementById('blur-bg');
+    const inputEl     = document.getElementById('input');
+    const noticeEl    = document.getElementById('notice');
+    const copyBtn     = document.getElementById('save-copy');
+    const locationEl  = document.getElementById('location-check');
+    const entriesModal = document.getElementById('entries-modal');
+    const entriesList  = document.getElementById('entries-list');
 
     // ── Writing state ──────────────────────────────────────────────────────────
     let fullText   = '';
@@ -377,6 +489,7 @@
     let timerLeft    = 0;
     let timerHandle  = null;
     let timerStarted = false;
+    let timerEnd     = 0;
 
     // ── Font size (persisted) ──────────────────────────────────────────────────
     const LS_SIZE = 'streamtype.fontsize';
@@ -496,7 +609,7 @@
       if (timerGoal > 0) {
         const m = Math.floor(timerLeft / 60);
         const s = timerLeft % 60;
-        parts.push(`${m}:${String(s).padStart(2,'0')} left`);
+        parts.push(timerStarted && timerLeft === 0 ? 'time is up' : `${m}:${String(s).padStart(2,'0')} left`);
 
         if (wordGoal === 0) {
           const elapsed = timerGoal - timerLeft;
@@ -517,8 +630,10 @@
       if (!timerStarted && timerGoal > 0) {
         timerStarted = true;
         timerLeft    = timerGoal;
+        timerEnd     = Date.now() + timerGoal * 1000;
         timerHandle  = setInterval(() => {
-          timerLeft = Math.max(0, timerLeft - 1);
+          // Wall clock: background tabs throttle intervals
+          timerLeft = Math.max(0, Math.ceil((timerEnd - Date.now()) / 1000));
           updateProgress();
           if (timerLeft === 0) {
             clearInterval(timerHandle);
@@ -550,8 +665,12 @@
         e.preventDefault();
         const mins = parseInt(btn.dataset.mins);
         const secs = mins * 60;
-        if (timerGoal === secs && !timerStarted) {
+        if (timerGoal === secs) {
+          clearInterval(timerHandle);
+          timerHandle  = null;
+          timerStarted = false;
           timerGoal = 0;
+          timerLeft = 0;
           btn.classList.remove('selected');
         } else {
           document.querySelectorAll('.goal-time').forEach(b => b.classList.remove('selected'));
@@ -586,7 +705,7 @@
     // ── Commit ─────────────────────────────────────────────────────────────────
     function commit(sep) {
       if (current === '' && sep === ' ') return;
-      const word = wrapInline(current);
+      const word = current && wrapInline(current);
 
       if (linePrefix) {
         if (fullText && !fullText.endsWith('\n')) fullText += '\n';
@@ -610,16 +729,13 @@
       updateProgress();
       renderSentenceContext();
       updateBlurBg();
+      scheduleStore();
     }
 
     // ── Backspace ──────────────────────────────────────────────────────────────
-    function backspace() {
-      if (current.length > 0) {
-        current = current.slice(0, -1);
-        if (!fading) renderWord();
-        updateProgress();
-        return;
-      }
+    // Called with no current word: bring the previous one back
+    function recoverWord() {
+      if (linePrefix) { linePrefix = ''; updateModeIndicator(); return; }
       const trimmed = fullText.trimEnd();
       if (trimmed.length === 0) return;
 
@@ -629,7 +745,17 @@
         current  = trimmed.slice(lastSep + 1);
         fullText = fullText.slice(0, lastSep + 1);
       }
-      current = current.replace(/^\*{1,3}([\s\S]*?)\*{1,3}$/, '$1');
+      // Turn markdown back into live state so recommitting keeps the formatting
+      const marked = current.match(/^(\*{1,3})(.+?)\1$/);
+      if (marked) current = marked[2];
+      boldMode   = !!marked && marked[1].length >= 2;
+      italicMode = !!marked && marked[1].length !== 2;
+      const heading = fullText.match(/(?:^|\n)(#{1,3} )$/);
+      if (heading) {
+        linePrefix = heading[1];
+        fullText   = fullText.slice(0, -linePrefix.length);
+      }
+      updateModeIndicator();
       if (!fading) renderWord();
       updateProgress();
       renderSentenceContext();
@@ -656,25 +782,28 @@
       }).join('');
     }
 
+    // Everything written, including the word not yet committed
+    function documentText() {
+      if (!current) return fullText;
+      const lead = linePrefix && fullText && !fullText.endsWith('\n') ? '\n' : '';
+      return fullText + lead + linePrefix + wrapInline(current);
+    }
+
     // ── Peek ───────────────────────────────────────────────────────────────────
     function showPeek() {
-      let pendingLine = linePrefix + current;
-      let all = fullText;
-      if (pendingLine) {
-        if (all && !all.endsWith('\n')) all += '\n';
-        all += pendingLine;
-      }
-      peekEl.innerHTML = renderMarkdown(all);
+      peekEl.innerHTML = renderMarkdown(documentText());
 
       if (current) {
+        // Underline just the word in progress, not the text node it sits in
         const walker = document.createTreeWalker(peekEl, NodeFilter.SHOW_TEXT);
         let last;
         while (walker.nextNode()) last = walker.currentNode;
-        if (last && last.textContent.trim()) {
+        if (last && last.textContent.endsWith(current)) {
+          const tail = last.splitText(last.length - current.length);
           const span = document.createElement('span');
           span.className   = 'current-word';
-          span.textContent = last.textContent;
-          last.replaceWith(span);
+          span.textContent = current;
+          tail.replaceWith(span);
         }
       }
       peekEl.classList.add('visible');
@@ -691,16 +820,19 @@
     peekBtn.addEventListener('touchstart', e => { e.preventDefault(); showPeek(); }, { passive: false });
     document.addEventListener('mouseup',   hidePeek);
     document.addEventListener('touchend',  hidePeek);
+    window.addEventListener('blur',        hidePeek); // e.g. Alt+Tab while holding Tab
 
     // ── Save dialog ────────────────────────────────────────────────────────────
     function openSaveDialog() {
-      if (fullText.trim() === '' && current.trim() === '') return; // nothing to save
+      if (documentText().trim() === '') { notify('nothing to save yet'); return; }
+      closeEntries();
       saveModal.classList.add('visible');
       tagsInput.value = '';
       setTimeout(() => tagsInput.focus(), 30);
     }
     function closeSaveDialog() {
       saveModal.classList.remove('visible');
+      inputEl.focus();
     }
 
     saveBtn.addEventListener('click', openSaveDialog);
@@ -722,99 +854,391 @@
     }
 
     // ── Save (write the file) ──────────────────────────────────────────────────
+    const pad = n => String(n).padStart(2, '0');
+    function fileName(ts) {
+      const d = new Date(ts);
+      return `stream-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` +
+             `-${pad(d.getHours())}-${pad(d.getMinutes())}.md`;
+    }
+    function download(name, content) {
+      const a    = document.createElement('a');
+      a.href     = URL.createObjectURL(new Blob([content], { type: 'text/markdown' }));
+      a.download = name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    }
+
     async function doSave(tags) {
-      const now = new Date();
-      let fm = `---\ncreated: ${now.toISOString()}\n`;
+      // Snapshot first: the dialogs below are async and you may keep typing
+      const text     = documentText();
+      const created  = entry.created;
+      const filename = fileName(created);
+      const withLocation = locationEl.checked;
 
-      try {
-        const pos = await new Promise((res, rej) =>
-          navigator.geolocation.getCurrentPosition(res, rej, { timeout: 5000 })
-        );
-        fm += `location: ${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)}\n`;
-      } catch (_) { /* declined or unavailable */ }
-
-      if (tags && tags.length) {
-        fm += `tags: [${tags.join(', ')}]\n`;
-      }
-
-      fm += `---\n\n`;
-      const content  = fm + fullText + current;
-      const slug     = now.toISOString().replace(/[:.]/g, '-').slice(0, 19);
-      const filename = `stream-${slug}.md`;
-
+      // The picker needs a fresh click/keypress, so it goes before geolocation
+      let handle = null;
       if (window.showSaveFilePicker) {
         try {
-          const fh = await window.showSaveFilePicker({
+          handle = await window.showSaveFilePicker({
+            id: 'streamtype', // the browser reopens the last folder used
             suggestedName: filename,
             types: [{ description: 'Markdown', accept: { 'text/markdown': ['.md'] } }],
           });
-          const w = await fh.createWritable();
-          await w.write(content);
-          await w.close();
-          return;
         } catch (e) {
           if (e.name === 'AbortError') return;
         }
       }
 
-      const a   = document.createElement('a');
-      a.href     = URL.createObjectURL(new Blob([content], { type: 'text/markdown' }));
-      a.download = filename;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      let fm = `---\ncreated: ${new Date(created).toISOString()}\n`;
+      if (withLocation) {
+        try {
+          const pos = await new Promise((res, rej) =>
+            navigator.geolocation.getCurrentPosition(res, rej, { timeout: 5000 })
+          );
+          fm += `location: ${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)}\n`;
+        } catch (_) { /* declined or unavailable */ }
+      }
+      if (tags.length) fm += `tags: [${tags.join(', ')}]\n`;
+      const content = fm + '---\n\n' + text;
+
+      if (handle) {
+        try {
+          const w = await handle.createWritable();
+          await w.write(content);
+          await w.close();
+          notify('saved');
+          return;
+        } catch (_) { /* fall back to a plain download */ }
+      }
+      download(filename, content);
+      notify('downloaded');
     }
 
+    const LS_LOCATION = 'streamtype.location';
+    locationEl.checked = localStorage.getItem(LS_LOCATION) === '1';
+    locationEl.addEventListener('change', () =>
+      localStorage.setItem(LS_LOCATION, locationEl.checked ? '1' : '0'));
+
+    copyBtn.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(documentText());
+        closeSaveDialog();
+        notify('copied');
+      } catch (_) { notify('could not copy', true); }
+    });
+
+    // ── Notices ────────────────────────────────────────────────────────────────
+    let noticeHandle;
+    function notify(message, isError = false) {
+      clearTimeout(noticeHandle);
+      noticeEl.textContent = message;
+      noticeEl.classList.toggle('error', isError);
+      if (!isError) noticeHandle = setTimeout(() => { noticeEl.textContent = ''; }, 3000);
+    }
+
+    // ── Entries: every session is autosaved in this browser ────────────────────
+    const ENTRY_PREFIX = 'streamtype.entry.';
+    const RESUME_MS    = 8 * 60 * 60 * 1000; // reopen the last entry within 8 hours
+    let entry;               // { id, created, updated, text }
+    let storeHandle = null;
+    let releaseLock = null;
+
+    function freshEntry() {
+      const now = Date.now();
+      return { id: `${now}-${Math.random().toString(36).slice(2, 8)}`, created: now, updated: now, text: '' };
+    }
+    function readEntries() {
+      return Object.keys(localStorage)
+        .filter(k => k.startsWith(ENTRY_PREFIX))
+        .map(k => { try { return JSON.parse(localStorage.getItem(k)); } catch (_) { return null; } })
+        .filter(Boolean)
+        .sort((a, b) => b.updated - a.updated);
+    }
+
+    function storeNow() {
+      clearTimeout(storeHandle);
+      storeHandle = null;
+      const text = documentText();
+      if (text === entry.text) return;
+      const next = { ...entry, text, updated: Date.now() };
+      try {
+        if (text.trim()) localStorage.setItem(ENTRY_PREFIX + entry.id, JSON.stringify(next));
+        else             localStorage.removeItem(ENTRY_PREFIX + entry.id);
+        entry = next;
+        if (noticeEl.classList.contains('error')) notify('');
+      } catch (_) {
+        notify('autosave is failing. Save this entry to a file now.', true);
+      }
+    }
+    function scheduleStore() {
+      if (storeHandle === null) storeHandle = setTimeout(storeNow, 300);
+    }
+    window.addEventListener('pagehide', storeNow);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) storeNow(); });
+
+    // One window per entry, so two windows can't overwrite each other.
+    // Resolves false if another window already has this entry open.
+    function lockEntry(id) {
+      if (!navigator.locks) return Promise.resolve(true);
+      return new Promise(resolve => {
+        navigator.locks.request(ENTRY_PREFIX + id, { ifAvailable: true }, lock => {
+          if (!lock) { resolve(false); return; }
+          return new Promise(release => {
+            if (releaseLock) releaseLock();
+            releaseLock = release;
+            resolve(true);
+          });
+        }).catch(() => resolve(true)); // locks unavailable, e.g. some file:// pages
+      });
+    }
+
+    function showEntry(e) {
+      fullText   = e.text;
+      current    = '';
+      linePrefix = '';
+      boldMode   = italicMode = false;
+      if (fullText && !/\s$/.test(fullText)) fullText += ' ';
+      entry      = { ...e, text: fullText }; // so merely opening it isn't an edit
+      resetInput();
+      renderWord();
+      updateModeIndicator();
+      updateProgress();
+      renderSentenceContext();
+      updateBlurBg();
+      hintEl.classList.toggle('hidden', !!fullText);
+    }
+
+    async function openEntry(e) {
+      if (e.id !== entry.id) {
+        if (!await lockEntry(e.id)) { notify('open in another window'); return; }
+        storeNow();
+        showEntry(e);
+      }
+      closeEntries();
+    }
+
+    function newEntry() {
+      storeNow();
+      showEntry(freshEntry());
+      lockEntry(entry.id);
+      clearInterval(timerHandle);
+      timerHandle  = null;
+      timerStarted = false;
+      timerLeft    = timerGoal;
+      updateProgress();
+      inputEl.focus();
+    }
+
+    function wordsIn(text) { return text.split(/\s+/).filter(Boolean).length; }
+
+    function renderEntries() {
+      entriesList.replaceChildren();
+      const all = readEntries();
+      if (!all.length) entriesList.textContent = 'Nothing here yet.';
+      for (const e of all) {
+        const row  = document.createElement('div');
+        row.className = 'entry';
+
+        const open = document.createElement('button');
+        open.className = 'entry-open';
+        const text = document.createElement('span');
+        text.className   = 'entry-text';
+        text.textContent = e.text.replace(/[#*]/g, '').trim().slice(0, 120);
+        const meta = document.createElement('span');
+        meta.className   = 'entry-meta';
+        const count = wordsIn(e.text);
+        meta.textContent = new Date(e.created).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) +
+                           ` · ${count} ${count === 1 ? 'word' : 'words'}` + (e.id === entry.id ? ' · open now' : '');
+        open.append(text, meta);
+        open.addEventListener('click', () => openEntry(e));
+        row.append(open);
+
+        if (e.id !== entry.id) {
+          const del = document.createElement('button');
+          del.className   = 'btn';
+          del.textContent = 'delete';
+          del.addEventListener('click', async () => {
+            if (!confirm('Delete this entry? This cannot be undone.')) return;
+            // Another window would write its entry straight back
+            const held = navigator.locks ? (await navigator.locks.query().catch(() => ({ held: [] }))).held : [];
+            if (held.some(l => l.name === ENTRY_PREFIX + e.id)) { notify('open in another window'); return; }
+            localStorage.removeItem(ENTRY_PREFIX + e.id);
+            renderEntries();
+          });
+          row.append(del);
+        }
+        entriesList.append(row);
+      }
+    }
+    function openEntries() {
+      storeNow();
+      renderEntries();
+      entriesModal.classList.add('visible');
+      inputEl.blur();
+    }
+    function closeEntries() {
+      entriesModal.classList.remove('visible');
+      inputEl.focus();
+    }
+
+    document.getElementById('entries-btn').addEventListener('click', openEntries);
+    document.getElementById('entries-close').addEventListener('click', closeEntries);
+    document.getElementById('new-btn').addEventListener('click', newEntry);
+    document.getElementById('entries-export').addEventListener('click', () => {
+      const all = readEntries();
+      if (!all.length) return;
+      download(`streamtype-all-${fileName(Date.now()).slice(7)}`, all.map(e =>
+        `<!-- ${new Date(e.created).toISOString()} -->\n\n${e.text.trim()}\n`).join('\n---\n\n'));
+    });
+
     // ── Keyboard ──────────────────────────────────────────────────────────────
+    // The textarea holds a sentinel plus the current word. If the sentinel is
+    // gone, backspace was pressed on an empty word (on-screen keyboards don't
+    // report that any other way).
+    const SENTINEL = '\u200B';
+    function resetInput() {
+      inputEl.value = SENTINEL + current;
+      inputEl.setSelectionRange(inputEl.value.length, inputEl.value.length);
+    }
+
+    let typingHandle;
+    function markTyping() {
+      hintEl.classList.add('hidden');
+      document.body.classList.remove('options-open');
+      document.body.classList.add('typing');
+      clearTimeout(typingHandle);
+      typingHandle = setTimeout(stopTyping, 4000);
+    }
+    function stopTyping() { document.body.classList.remove('typing'); }
+    document.addEventListener('pointermove', stopTyping);
+    document.addEventListener('pointerdown', stopTyping);
+
+    function readInput(composing) {
+      const value = inputEl.value;
+      const text  = value.replaceAll(SENTINEL, '');
+      markTyping();
+
+      if (!composing && !value.includes(SENTINEL) && text === '') {
+        if (current) current = ''; // word-delete took the whole word
+        else recoverWord();
+        if (!fading) renderWord();
+        updateProgress();
+        resetInput();
+        scheduleStore();
+        return;
+      }
+      if (text) startTimerIfNeeded();
+
+      if (composing) {
+        current = text; // may contain IME spaces, so don't split yet
+      } else {
+        const parts = text.split(/(\s)/);
+        for (let i = 0; i + 1 < parts.length; i += 2) {
+          current = parts[i];
+          commit(parts[i + 1] === '\n' ? '\n' : ' ');
+        }
+        current = parts[parts.length - 1];
+        if (parts.length > 1 || !value.startsWith(SENTINEL)) resetInput();
+      }
+      if (!fading) renderWord();
+      updateProgress();
+      scheduleStore();
+    }
+    inputEl.addEventListener('input', e => readInput(e.isComposing));
+    inputEl.addEventListener('compositionend', () => readInput(false));
+    inputEl.addEventListener('focus', resetInput);
+
+    function modalOpen() { return !!document.querySelector('.overlay.visible'); }
+
+    // Tapping the page opens the on-screen keyboard
+    document.addEventListener('click', e => {
+      if (!modalOpen() && !e.target.closest('button')) inputEl.focus();
+    });
+
     document.addEventListener('keydown', e => {
-      // ignore typing inside controls / modal input
-      if (e.target.tagName === 'BUTTON' || e.target.tagName === 'INPUT') return;
-      if (saveModal.classList.contains('visible')) return;
+      if (e.isComposing) return;
+      if (modalOpen()) {
+        if (e.key === 'Escape') { closeSaveDialog(); closeEntries(); }
+        return;
+      }
 
-      const mod = e.metaKey || e.ctrlKey;
+      // AltGr reports as Ctrl+Alt on Windows; those keys are ordinary characters
+      const altGr = e.getModifierState('AltGraph') || (e.ctrlKey && e.altKey);
+      const mod   = (e.metaKey || e.ctrlKey) && !altGr;
+      const key   = e.key.toLowerCase();
 
-      if (mod && e.key === 's') { e.preventDefault(); openSaveDialog(); return; }
-      if (e.key === 'Tab')      { e.preventDefault(); showPeek(); return; }
+      if (e.key === 'Tab') { e.preventDefault(); showPeek(); return; }
 
-      if (mod && ['1','2','3'].includes(e.key)) {
+      // Physical key: on some layouts (e.g. Lithuanian) the number row types letters
+      const digit = /^Digit([123])$/.exec(e.code);
+      if (mod && !e.shiftKey && digit) {
         e.preventDefault();
         if (current !== '') commit('\n');
         else if (fullText && !fullText.endsWith('\n')) fullText += '\n';
-        linePrefix = '#'.repeat(parseInt(e.key)) + ' ';
+        linePrefix = '#'.repeat(Number(digit[1])) + ' ';
         boldMode   = false;
         italicMode = false;
         updateModeIndicator();
+        resetInput();
         return;
       }
+      if (mod && key === 's') { e.preventDefault(); openSaveDialog(); return; }
+      if (mod && key === 'b') { e.preventDefault(); boldMode   = !boldMode;   updateModeIndicator(); return; }
+      if (mod && key === 'i') { e.preventDefault(); italicMode = !italicMode; updateModeIndicator(); return; }
 
-      if (mod && e.key === 'b') { e.preventDefault(); boldMode   = !boldMode;   updateModeIndicator(); return; }
-      if (mod && e.key === 'i') { e.preventDefault(); italicMode = !italicMode; updateModeIndicator(); return; }
-
-      if (e.key === ' ' || e.key === 'Enter') {
+      // The caret stays at the end: no moving back, selecting or undoing
+      if (/^(Arrow|Home|End|Page)/.test(e.key) || (mod && ['a', 'z', 'y'].includes(key))) {
         e.preventDefault();
-        hintEl.classList.add('hidden');
-        startTimerIfNeeded();
-        commit(e.key === 'Enter' ? '\n' : ' ');
         return;
       }
-
-      if (e.key === 'Backspace') {
-        e.preventDefault();
-        backspace();
-        return;
-      }
-
-      if (e.key.length === 1 && !mod) {
-        hintEl.classList.add('hidden');
-        startTimerIfNeeded();
-        current += e.key;
-        if (!fading) renderWord();
-        updateProgress();
+      if (document.activeElement !== inputEl && !mod && (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Enter' || e.key === 'Dead')) {
+        inputEl.focus(); // this keystroke then lands in the input
       }
     });
 
     document.addEventListener('keyup', e => {
       if (e.key === 'Tab') hidePeek();
     });
+
+    // ── On-screen keyboard: keep the word and controls above it (iOS) ──────────
+    if (window.visualViewport) {
+      const fit = () => {
+        const vv = window.visualViewport;
+        if (vv.scale > 1.01) return; // pinch zoom, not a keyboard
+        const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+        document.documentElement.style.setProperty('--kb', kb + 'px');
+      };
+      window.visualViewport.addEventListener('resize', fit);
+      window.visualViewport.addEventListener('scroll', fit);
+    }
+
+    document.getElementById('options-btn').addEventListener('click', () => {
+      document.body.classList.toggle('options-open');
+    });
+
+    // ── Start ──────────────────────────────────────────────────────────────────
+    if (matchMedia('(pointer: coarse)').matches) hintEl.textContent = 'tap to write';
+    showEntry(freshEntry());
+    inputEl.focus();
+
+    (async () => {
+      const last = readEntries()[0];
+      if (last && Date.now() - last.updated < RESUME_MS && await lockEntry(last.id)) {
+        if (documentText()) { lockEntry(entry.id); return; } // already typing: leave it be
+        showEntry(last);
+        const count = wordsIn(last.text);
+        notify(`picked up where you left off · ${count} ${count === 1 ? 'word' : 'words'}`);
+      } else {
+        lockEntry(entry.id);
+      }
+    })();
+
+    // Ask the browser not to evict entries when space runs low
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+
+    if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+      navigator.serviceWorker.register('sw.js').catch(() => {});
+    }
   </script>
 </body>
 </html>
